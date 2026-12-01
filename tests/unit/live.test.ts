@@ -7,6 +7,10 @@ const apiDetachLiveSource = vi.fn();
 const apiStartLive = vi.fn();
 const apiGetLive = vi.fn();
 const apiGetLiveRun = vi.fn();
+const apiGetLiveRunSignals = vi.fn();
+const apiListLiveRunDeliveries = vi.fn();
+const apiListLiveRunInstruments = vi.fn();
+const apiListLiveRunTrades = vi.fn();
 const apiGetLiveRunPaperEquity = vi.fn();
 const apiRotateLiveStream = vi.fn();
 const apiRevokeLiveStream = vi.fn();
@@ -19,6 +23,10 @@ vi.mock('@qtsurfer/api-client', () => ({
   startLive: apiStartLive,
   getLive: apiGetLive,
   getLiveRun: apiGetLiveRun,
+  getLiveRunSignals: apiGetLiveRunSignals,
+  listLiveRunDeliveries: apiListLiveRunDeliveries,
+  listLiveRunInstruments: apiListLiveRunInstruments,
+  listLiveRunTrades: apiListLiveRunTrades,
   getLiveRunPaperEquity: apiGetLiveRunPaperEquity,
   rotateLiveStream: apiRotateLiveStream,
   revokeLiveStream: apiRevokeLiveStream,
@@ -34,6 +42,10 @@ describe('live commands', () => {
     apiStartLive.mockReset();
     apiGetLive.mockReset();
     apiGetLiveRun.mockReset();
+    apiGetLiveRunSignals.mockReset();
+    apiListLiveRunDeliveries.mockReset();
+    apiListLiveRunInstruments.mockReset();
+    apiListLiveRunTrades.mockReset();
     apiGetLiveRunPaperEquity.mockReset();
     apiRotateLiveStream.mockReset();
     apiRevokeLiveStream.mockReset();
@@ -101,6 +113,54 @@ describe('live commands', () => {
 
     await expect(getLiveRun('run-1')).resolves.toEqual(run);
     expect(apiGetLiveRun).toHaveBeenCalledWith({ path: { runId: 'run-1' } });
+  });
+
+  it('uses the run ETag and treats 304 as an unchanged response', async () => {
+    const { getLiveRunConditional } = await import('../../src/live');
+    const etag = '"r1"';
+    const run = { runId: 'run-1' };
+    const headers = { ETag: etag };
+    apiGetLiveRun
+      .mockResolvedValueOnce({ data: run, response: new Response(null, { headers }) })
+      .mockResolvedValueOnce({ error: {}, response: new Response(null, { status: 304, headers }) });
+
+    await expect(getLiveRunConditional('run-1')).resolves.toEqual({ notModified: false, etag, run });
+    await expect(getLiveRunConditional('run-1', etag)).resolves.toEqual({ notModified: true, etag });
+    expect(apiGetLiveRun).toHaveBeenLastCalledWith({
+      path: { runId: 'run-1' },
+      headers: { 'If-None-Match': etag },
+      throwOnError: false,
+    });
+  });
+
+  it('continues a short or empty signal page with its order and filters', async () => {
+    const { getLiveSignals, getNextLiveSignals } = await import('../../src/live');
+    const query = { order: 'desc', instrumentId: 'pool-A', kind: 'BUY,SELL', type: 'hint,info', limit: 500 } as const;
+    const page = {
+      signals: [],
+      _links: { next: { href: '/v1/live/run-1/signals?cursor=abc&order=desc&instrumentId=pool-A&kind=BUY%2CSELL&type=hint%2Cinfo&limit=500' } },
+    };
+    apiGetLiveRunSignals.mockResolvedValueOnce(ok(page, 200)).mockResolvedValueOnce(ok({ signals: [] }, 200));
+    const emptyWithNext = await getLiveSignals('run-1', query);
+    await expect(getNextLiveSignals('run-1', emptyWithNext)).resolves.toEqual({ signals: [] });
+    expect(apiGetLiveRunSignals).toHaveBeenNthCalledWith(1, { path: { runId: 'run-1' }, query });
+    expect(apiGetLiveRunSignals).toHaveBeenNthCalledWith(2, {
+      path: { runId: 'run-1' }, query: { ...query, cursor: 'abc' },
+    });
+  });
+
+  it('passes each run query to its typed delivery, instrument, or trade endpoint', async () => {
+    const { listLiveRunDeliveries, listLiveRunInstruments, listLiveRunTrades } = await import('../../src/live');
+    const path = { runId: 'run-1' };
+    apiListLiveRunDeliveries.mockResolvedValueOnce(ok({ deliveries: [] }, 200));
+    apiListLiveRunInstruments.mockResolvedValueOnce(ok({ instruments: [] }, 200));
+    apiListLiveRunTrades.mockResolvedValueOnce(ok({ trades: [] }, 200));
+    await expect(listLiveRunDeliveries(path.runId, { status: 'ATTACHED', cursor: 'd' })).resolves.toEqual({ deliveries: [] });
+    await expect(listLiveRunInstruments(path.runId, { cursor: 'i' })).resolves.toEqual({ instruments: [] });
+    await expect(listLiveRunTrades(path.runId, { instrumentId: 'pool-A' })).resolves.toEqual({ trades: [] });
+    expect(apiListLiveRunDeliveries).toHaveBeenCalledWith({ path, query: { status: 'ATTACHED', cursor: 'd' } });
+    expect(apiListLiveRunInstruments).toHaveBeenCalledWith({ path, query: { cursor: 'i' } });
+    expect(apiListLiveRunTrades).toHaveBeenCalledWith({ path, query: { instrumentId: 'pool-A' } });
   });
 
   it('rotates a run stream URL and preserves plan errors', async () => {

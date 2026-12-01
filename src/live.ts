@@ -10,6 +10,9 @@ import {
   sendLiveCommand as apiSendLiveCommand,
   listPublicLive as apiListPublicLive,
   listLive as apiListLive,
+  listLiveRunDeliveries as apiListLiveRunDeliveries,
+  listLiveRunInstruments as apiListLiveRunInstruments,
+  listLiveRunTrades as apiListLiveRunTrades,
   mintLiveConnectionToken,
   startLive as apiStartLive,
   stopLive as apiStopLive,
@@ -25,6 +28,13 @@ import {
   type LiveParamsUpdateResult,
   type LiveSignal,
   type LiveSignalPage,
+  type GetLiveRunSignalsData,
+  type ListLiveRunDeliveriesData,
+  type ListLiveRunInstrumentsData,
+  type ListLiveRunTradesData,
+  type LiveInstrumentPage,
+  type LiveTradePage,
+  type SignalDeliveryPage,
   type LivePaper,
   type LivePaperEquityCurve,
   type GetLiveRunPaperEquityData,
@@ -59,6 +69,17 @@ export class LiveSignalCursorExpiredError extends QTSError {}
 
 /** Query options for reading one paper account or instrument curve. */
 export type LivePaperEquityQuery = NonNullable<GetLiveRunPaperEquityData['query']>;
+
+/** Filters, order, and cursor for retained signals. */
+export type LiveSignalsQuery = NonNullable<GetLiveRunSignalsData['query']>;
+export type LiveRunDeliveriesQuery = NonNullable<ListLiveRunDeliveriesData['query']>;
+export type LiveRunInstrumentsQuery = NonNullable<ListLiveRunInstrumentsData['query']>;
+export type LiveRunTradesQuery = NonNullable<ListLiveRunTradesData['query']>;
+
+/** The result of reading a run with an optional cache validator. */
+export type LiveRunConditionalResult =
+  | { notModified: true; etag: string | undefined }
+  | { notModified: false; etag: string | undefined; run: LiveRunDetail };
 
 /** Command text and optional strategy-defined values delivered to each execution. */
 export interface LiveCommandRequest {
@@ -143,6 +164,47 @@ export async function getLiveRun(runId: string): Promise<LiveRunDetail> {
   const { data, error, response } = await apiGetLiveRun({ path: { runId } });
   if (error) throw requestFailed('get live run call', error, response?.status);
   if (!data) throw new QTSError('Empty get-live-run response');
+  return data;
+}
+
+/** Read a run and its ETag, or report that the cached representation is still valid. */
+export async function getLiveRunConditional(
+  runId: string,
+  ifNoneMatch?: string,
+): Promise<LiveRunConditionalResult> {
+  const { data, error, response } = await apiGetLiveRun({
+    path: { runId },
+    ...(ifNoneMatch === undefined ? {} : { headers: { 'If-None-Match': ifNoneMatch } }),
+    throwOnError: false,
+  });
+  const etag = response?.headers.get('ETag') ?? undefined;
+  if (response?.status === 304) return { notModified: true, etag };
+  if (error) throw requestFailed('get live run call', error, response?.status);
+  if (!data) throw new QTSError('Empty get-live-run response');
+  return { notModified: false, etag, run: data };
+}
+
+/** Read the run's deliveries across its signal subscriptions. */
+export async function listLiveRunDeliveries(runId: string, query?: LiveRunDeliveriesQuery): Promise<SignalDeliveryPage> {
+  const { data, error, response } = await apiListLiveRunDeliveries({ path: { runId }, query });
+  if (error) throw requestFailed('list live run deliveries call', error, response?.status);
+  if (!data) throw new QTSError('Empty live run deliveries response');
+  return data;
+}
+
+/** Read the run's current and past instruments, current instruments first. */
+export async function listLiveRunInstruments(runId: string, query?: LiveRunInstrumentsQuery): Promise<LiveInstrumentPage> {
+  const { data, error, response } = await apiListLiveRunInstruments({ path: { runId }, query });
+  if (error) throw requestFailed('list live run instruments call', error, response?.status);
+  if (!data) throw new QTSError('Empty live run instruments response');
+  return data;
+}
+
+/** Read closed paper trades, newest first. */
+export async function listLiveRunTrades(runId: string, query?: LiveRunTradesQuery): Promise<LiveTradePage> {
+  const { data, error, response } = await apiListLiveRunTrades({ path: { runId }, query });
+  if (error) throw requestFailed('list live run trades call', error, response?.status);
+  if (!data) throw new QTSError('Empty live run trades response');
   return data;
 }
 
@@ -270,11 +332,13 @@ export async function sendLiveCommand(
  * cursor for the next page. If the requested cursor is older than retention,
  * this throws
  * {@link LiveSignalCursorExpiredError}; resume without a cursor to start at
- * the earliest retained position.
+ * the earliest retained position (oldest first) or the newest page (newest first).
+ * A filtered page can be empty and still have a continuation. Pause between
+ * reads when following a run and no more pages are available.
  */
 export async function getLiveSignals(
   runId: string,
-  query?: { cursor?: string; instrument?: string; limit?: number; sinceMs?: number; type?: LiveSignal['type'] },
+  query?: LiveSignalsQuery,
 ): Promise<LiveSignalPage> {
   const { data, error, response } = await apiGetLiveRunSignals({ path: { runId }, query });
   if (response?.status === 410) {
@@ -292,15 +356,18 @@ export async function getNextLiveSignals(
 ): Promise<LiveSignalPage | undefined> {
   const href = page._links?.next?.href;
   if (!href) return undefined;
-  const cursor = new URL(href, 'https://api.qtsurfer.invalid').searchParams.get('cursor');
-  if (!cursor) throw new QTSError('Live signal continuation link has no cursor');
   const params = new URL(href, 'https://api.qtsurfer.invalid').searchParams;
+  const cursor = params.get('cursor');
+  if (!cursor) throw new QTSError('Live signal continuation link has no cursor');
   return getLiveSignals(runId, {
     cursor,
     ...(params.has('instrument') ? { instrument: params.get('instrument')! } : {}),
     ...(params.has('limit') ? { limit: Number(params.get('limit')) } : {}),
     ...(params.has('sinceMs') ? { sinceMs: Number(params.get('sinceMs')) } : {}),
-    ...(params.has('type') ? { type: params.get('type') as LiveSignal['type'] } : {}),
+    ...(params.has('type') ? { type: params.get('type')! } : {}),
+    ...(params.has('instrumentId') ? { instrumentId: params.get('instrumentId')! } : {}),
+    ...(params.has('kind') ? { kind: params.get('kind')! } : {}),
+    ...(params.has('order') ? { order: params.get('order') as LiveSignalsQuery['order'] } : {}),
   });
 }
 

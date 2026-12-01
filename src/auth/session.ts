@@ -83,6 +83,10 @@ import {
   detachLiveSource,
   getLive,
   getLiveRun,
+  getLiveRunConditional,
+  listLiveRunDeliveries,
+  listLiveRunInstruments,
+  listLiveRunTrades,
   getLiveRunPaper,
   getLiveRunPaperEquity,
   getNextLiveRunPaperEquity,
@@ -100,6 +104,11 @@ import {
   type LiveConnectionOptions,
   type LiveCommandRequest,
   type LivePaperEquityQuery,
+  type LiveRunConditionalResult,
+  type LiveRunDeliveriesQuery,
+  type LiveRunInstrumentsQuery,
+  type LiveRunTradesQuery,
+  type LiveSignalsQuery,
 } from '../live';
 import type {
   Account,
@@ -117,7 +126,9 @@ import type {
   LiveSignalPage,
   LiveStreamRevoked,
   LiveStreamUrl,
-  LiveSignal,
+  LiveInstrumentPage,
+  LiveTradePage,
+  SignalDeliveryPage,
   LiveAttachmentAccepted,
   PublicLiveListResponse,
   StartLiveRequest,
@@ -260,6 +271,22 @@ export class AuthenticatedClient {
   }
   getLive(strategyId: string): Promise<LiveRunWithStream> { return this.withRefreshOn401(() => getLive(strategyId)); }
   getLiveRun(runId: string): Promise<LiveRunDetail> { return this.withRefreshOn401(() => getLiveRun(runId)); }
+
+  getLiveRunConditional(runId: string, ifNoneMatch?: string): Promise<LiveRunConditionalResult> {
+    return this.withRefreshOn401(() => getLiveRunConditional(runId, ifNoneMatch));
+  }
+
+  listLiveRunDeliveries(runId: string, query?: LiveRunDeliveriesQuery): Promise<SignalDeliveryPage> {
+    return this.withRefreshOn401(() => listLiveRunDeliveries(runId, query));
+  }
+
+  listLiveRunInstruments(runId: string, query?: LiveRunInstrumentsQuery): Promise<LiveInstrumentPage> {
+    return this.withRefreshOn401(() => listLiveRunInstruments(runId, query));
+  }
+
+  listLiveRunTrades(runId: string, query?: LiveRunTradesQuery): Promise<LiveTradePage> {
+    return this.withRefreshOn401(() => listLiveRunTrades(runId, query));
+  }
   rotateLiveStream(runId: string): Promise<LiveStreamUrl> {
     return this.withRefreshOn401(() => rotateLiveStream(runId));
   }
@@ -291,7 +318,7 @@ export class AuthenticatedClient {
   sendLiveCommand(runId: string, request: LiveCommandRequest): Promise<LiveCommandResult> {
     return this.withRefreshOn401(() => sendLiveCommand(runId, request));
   }
-  getLiveSignals(runId: string, query?: { cursor?: string; instrument?: string; limit?: number; sinceMs?: number; type?: LiveSignal['type'] }): Promise<LiveSignalPage> {
+  getLiveSignals(runId: string, query?: LiveSignalsQuery): Promise<LiveSignalPage> {
     return this.withRefreshOn401(() => getLiveSignals(runId, query));
   }
   getNextLiveSignals(runId: string, page: LiveSignalPage): Promise<LiveSignalPage | undefined> {

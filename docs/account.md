@@ -51,6 +51,10 @@ console.log(`signals use ${usage.signalBytesUsed} of ${usage.storageBytesUsed} b
 console.log(usage.cexImportMonth, usage.cexImportInstruments);
 ```
 
+`maxCollections` is the number of dataset collections your plan allows.
+See [collection management](datasets.md#collections) for behavior when at or
+above the quota.
+
 Datasets, registered strategies, and retained execution signals share one storage pool. Check usage
 before enabling relay for a high-volume live run; use `relay: false` when no consumer needs live
 signals or retained history. See [live.md](live.md) for the relay and signal-history lifecycle.

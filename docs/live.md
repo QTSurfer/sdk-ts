@@ -204,39 +204,66 @@ Save the `offset` of the last signal processed (including the optional second ar
 and the `epoch` of an earlier history reply for `since`. If the stream history was lost,
 Centrifugo rejects with code `112`; read again without
 `since` and use REST for signals that the channel no longer holds. Code `103` means this connection
-is not subscribed to the channel. `QTSurfer.getLiveSignals()` returns a
-`LiveSignalPage` containing oldest-first `signals`, an optional
-`_links.next.href` continuation, and the earliest available timestamp when
-retention has discarded older signals. Deduplicate by `signalId` when combining
-REST pages with the WebSocket stream.
+is not subscribed to the channel. Use the REST history to recover retained
+signals and deduplicate by `signalId` when combining it with the WebSocket stream.
 
-To follow one run independently of which run its strategy most recently started, use
-`getLiveRun(runId)`. It returns the run plus `updatedAtMs`, which advances when the run changes, and
-optional `stats`. `stats` is a periodic snapshot, absent until the first one exists; `stale` means
-the platform stopped refreshing counters, while a flat `processed` count alone does not mean a
-problem. A stats refresh does not advance `updatedAtMs`.
+### Read a specific run
+
+`getLiveRun(runId)` reads a specific run with its last-change time and latest
+optional `stats` snapshot. A stats refresh does not advance `updatedAtMs`.
+`getLiveRunConditional(runId, etag?)` also returns its `ETag`. Send that tag
+on the next read and reuse the previous run when `notModified` is true.
 
 ```ts
-const page = await qts.getLiveSignals(runId, { limit: 100 });
-for (const signal of page.signals) {
-  console.log(signal.signalId, signal.kind);
-}
-
-const nextPage = await qts.getNextLiveSignals(runId, page);
-nextPage?.signals.forEach((signal) => console.log(signal.signalId));
+const before = await qts.getLiveRunConditional(runId);
+const after = await qts.getLiveRunConditional(runId, before.etag);
+if (!after.notModified) console.log(after.run.state);
 ```
 
-When `LiveSignalCursorExpiredError` is thrown, restart without `cursor`. The
-replacement page reports its `availableSinceMs` value, which is the oldest
-retained signal timestamp.
+Attachment `transitions` show state changes in order with their timestamps.
+An attachment made from a signal-channel notice can also carry its provider's
+`data`. The current or last known run of a strategy is available through
+`getLive(strategyId)`. Use `listLive({ cursor, limit })` for your runs and
+`listPublicLive({ cursor, limit })` for public runs.
 
-Use `getLive(strategyId)` to inspect the current run, `getLiveRun(runId)` to re-read a specific run,
-`listLive({ cursor, limit })` to list your
-own runs, and `listPublicLive({ cursor, limit })` for public runs. Omit `cursor` for the first
-page; follow `getNextLiveSignals(runId, page)` for signal pagination. The signal query accepts
-`instrument`, `sinceMs`, `limit`, `cursor`, and `type` (for example `{ type: 'paper' }`).
-`getLive()` also returns the last known run after it stops; its optional `reason` explains a reported
-stop or failure without exposing a stack trace or internal message.
+### Page through retained signals
+
+`getLiveSignals(runId, query)` defaults to oldest first. Use `order: 'desc'`
+for the latest signals first and to page back in time. A cursor continues in
+the same order and takes precedence over `sinceMs`. Pass `instrument` for a
+symbol or `instrumentId` for a pool address, and narrow further with
+comma-separated `type` or `kind`. A page can be empty and still have a
+continuation. Follow that link to keep reading.
+
+```ts
+const latest = await qts.getLiveSignals(runId, {
+  order: 'desc', instrumentId: poolAddress, kind: 'BUY,SELL', limit: 50,
+});
+const older = await qts.getNextLiveSignals(runId, latest);
+```
+
+Each read returns up to 500 signals. The server may briefly hold an ascending
+read on a running run when it has nothing to return. Descending reads and
+reads on inactive runs return immediately. When following a run, pause between
+reads after reaching the end of the current results. The server does not
+wait until the full page fills.
+
+When `LiveSignalCursorExpiredError` is thrown, restart without `cursor` and
+keep the intended order and filters. When the run has retained signals,
+`availableSinceMs` is the oldest retained signal timestamp.
+
+### Deliveries, instruments, and closed trades
+
+```ts
+const deliveries = await qts.listLiveRunDeliveries(runId, { status: 'ATTACHED', limit: 20 });
+const instruments = await qts.listLiveRunInstruments(runId);
+const trades = await qts.listLiveRunTrades(runId, { instrumentId: poolAddress });
+```
+
+The owner can read deliveries across subscriptions and current and past
+instruments. Closed paper trades are stored with the run and returned newest
+first. Keep the filters and send the cursor from `_links.next.href` to read
+the next page.
 
 When starting a run, pass `stream: true` to request a plain WebSocket URL. It arrives as
 `streamUrl` from `startLive()` and remains available through `getLive()` while the run is running

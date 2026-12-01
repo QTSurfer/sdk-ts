@@ -1,5 +1,13 @@
 # @qtsurfer/sdk
 
+## 0.31.0
+
+### Minor Changes
+
+- Page a run's deliveries, instrument history, and closed paper trades. Read run details with an ETag and reuse cached data on 304. Retrieve the newest retained signals first and keep order and filters when following a continuation.
+
+  Expose attachment transitions and notice data, typed strategy property metadata, and the plan's collection quota. Strategy-driven detachment ends a backtest or sweep trial with the results collected so far.
+
 ## 0.30.0
 
 ### Minor Changes

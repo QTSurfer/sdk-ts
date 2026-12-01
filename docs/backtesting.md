@@ -15,6 +15,9 @@ The high-level `executeBacktest()` and `sweep()` workflows use `ticker` by defau
 to run a candle strategy against a dataset whose ready version has `type: 'klines'`; the candles
 are consumed as bars at the dataset version's own cadence. Ticker runs accept either dataset type.
 The `type` passed to the SDK selects the prepare, execute, and polling routes consistently.
+A strategy that detaches its source ends its backtest or sweep trial early.
+The trial completes with the results produced up to that point. Detachment
+does not close positions or cancel orders.
 
 ```ts
 const candleResult = await qts.executeBacktest({

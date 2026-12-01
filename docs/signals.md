@@ -10,7 +10,14 @@ publisher and subscriber workflows. Keep webhook URLs and single-use offer codes
 When polling subscription deliveries, a delayed delivery omits its `source` and `data` until
 it is due. Follow the returned pagination cursor for another page.
 
+A notice reference deduplicates sends until the original notice expires.
+After `expiresAtMs`, the same reference creates a new notice. A buyer who
+already has an active or expired subscription to a channel receives
+`409 ALREADY_SUBSCRIBED` when redeeming a new code. The code remains unused.
+
 To observe a delivered source's live state, use the SDK's [live run methods](live.md).
+Use `listLiveRunDeliveries(runId)` to read outcomes across subscriptions and
+`getLiveRun(runId)` to inspect attachment transitions and notice data.
 
 ```ts
 import { authenticate } from '@qtsurfer/sdk';

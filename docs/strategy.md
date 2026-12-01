@@ -22,6 +22,10 @@ if (outcome.queued) {
 }
 ```
 
+Strategy detail, compilation, and completed validation can report
+`declaredProperties`. Entries have an optional primitive `type` and a
+`builtIn` flag when recorded. Older registrations may omit that metadata.
+
 The compile response also reports `requires`: the plan capabilities the compiled source needs,
 such as `indicators.pro`. Registration is allowed on every plan; a plan without a listed capability
 cannot validate, backtest, sweep, or start that strategy. Those requests fail with HTTP `402` and

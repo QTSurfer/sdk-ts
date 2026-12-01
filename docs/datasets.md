@@ -81,7 +81,10 @@ Use `getCollections()` or `getCollection(id)` to read dataset counts. Use
 `updateCollection(id, { name, description })` to rename it or change its description. Omit fields
 to leave them alone, or use a null description to clear it. `deleteCollection(id)` keeps the
 datasets and moves them back to the root. A collection you cannot access returns `404`.
-If creation returns `429 COLLECTIONS_LIMIT`, delete a collection before trying again.
+Read `maxCollections` on your account to find your plan quota. Creation can
+return a non-retryable `429 PLAN_LIMIT` at that quota or `429 COLLECTIONS_LIMIT`
+at the platform ceiling. Existing collections remain accessible when above
+your plan quota. Delete one to make room.
 
 ## Importing market history
 

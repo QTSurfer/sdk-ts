@@ -1,6 +1,6 @@
 # API coverage
 
-Measured against OpenAPI **0.128.70**: all 78 REST operation IDs are mapped below. Unless noted,
+Measured against OpenAPI **0.128.81**: all 81 REST operation IDs are mapped below. Unless noted,
 direct methods are available on both `QTSurfer` and `AuthenticatedClient`; the authenticated session
 refreshes its token once on `401`. `authenticate()` is a top-level helper. `Sweep` methods belong to
 the handle returned by `sweep()`, and cancellation is requested with an `AbortSignal`.
@@ -51,7 +51,7 @@ the handle returned by `sweep()`, and cancellation is requested with an `AbortSi
 | `stopLive` | `stopLive(strategyId)`. |
 | `listLive` | `listLive(query?)` lists all runs owned by the caller, including sandbox and stopped runs. |
 | `listPublicLive` | `listPublicLive(query?)` lists only public runs in `LIVE` and still running, including runs that started in that stage. |
-| `getLiveRun` | `getLiveRun(runId)` reads one owned run by id, including `updatedAtMs`, optional `stats`, `warmFrom`, `sandboxMinutes`, and source `attachments` when present. |
+| `getLiveRun` | `getLiveRun(runId)` reads one owned run by id, including attachment transitions. `getLiveRunConditional(runId, etag?)` handles `304 Not Modified`. |
 | `updateLive` | `updateLive(runId, request)` changes mutable run metadata. |
 | `updateLiveParams` | `updateLiveParams(runId, request)` or `LiveConnection.updateParams(params)`. A waiting run stores the values and omits `effectiveAtMs`. |
 | `rotateLiveStream` | `rotateLiveStream(runId)` replaces a run's secret plain-WebSocket URL. |
@@ -59,7 +59,10 @@ the handle returned by `sweep()`, and cancellation is requested with an `AbortSi
 | `sendLiveCommand` | `sendLiveCommand(runId, request)` delivers transient strategy commands. |
 | `attachLiveSource` | `attachLiveSource(runId, request)` attaches a source to a waiting or running run and returns the accepted attachment transition; inspect `getLiveRun(runId).attachments` for later state. |
 | `detachLiveSource` | `detachLiveSource(runId, attachmentId)` requests detachment and returns `DETACHING`; inspect the run to observe `DETACHED`. |
-| `getLiveRunSignals` | `getLiveSignals(runId, query?)` and `getNextLiveSignals(runId, page)`, including REST-only `type: 'system'`. |
+| `getLiveRunSignals` | `getLiveSignals(runId, query?)` and `getNextLiveSignals(runId, page)` with order and instrument ID and kind filters, including REST-only `type: 'system'`. |
+| `listLiveRunDeliveries` | `listLiveRunDeliveries(runId, query?)` pages a run's deliveries across subscriptions. |
+| `listLiveRunInstruments` | `listLiveRunInstruments(runId, query?)` pages current and past instruments. |
+| `listLiveRunTrades` | `listLiveRunTrades(runId, query?)` pages closed paper trades, newest first. |
 | `getLiveRunPaper` | `getLiveRunPaper(runId)` reads simulated accounts and positions. |
 | `getLiveRunPaperEquity` | `getLiveRunPaperEquity(...)` returns the `LivePaperEquityCurve` shape; `getNextLiveRunPaperEquity(...)` retains curve filters and shaping options. Supports account equity and per-instrument `realisedPnl` / `totalPnl`. |
 | `mintLiveConnectionToken` | Internal to `connectLive()`; the SDK manages token minting and refresh rather than exposing a connection credential. |

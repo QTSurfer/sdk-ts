@@ -21,7 +21,7 @@ The hand-written guides mirror the SDK family structure. TypeDoc remains the gen
 - [Strategies and validation](docs/strategy.md)
 - [Backtests and parameter sweeps](docs/backtesting.md)
 - [Datasets and collections](docs/datasets.md)
-- [Live Execution](docs/live.md)
+- [Live Execution: run details, instruments, trades, and signals](docs/live.md)
 - [Signal channels](docs/signals.md)
 - [API coverage](docs/api-coverage.md)
 

@@ -75,6 +75,10 @@ import {
   detachLiveSource,
   getLive,
   getLiveRun,
+  getLiveRunConditional,
+  listLiveRunDeliveries,
+  listLiveRunInstruments,
+  listLiveRunTrades,
   getNextLiveSignals,
   getLiveSignals,
   getNextLiveRunPaperEquity,
@@ -92,6 +96,11 @@ import {
   type LiveConnectionOptions,
   type LiveCommandRequest,
   type LivePaperEquityQuery,
+  type LiveRunConditionalResult,
+  type LiveRunDeliveriesQuery,
+  type LiveRunInstrumentsQuery,
+  type LiveRunTradesQuery,
+  type LiveSignalsQuery,
 } from './live';
 import { getAccount, getAccountUsage } from './account';
 import type { Account, AccountUsage } from '@qtsurfer/api-client';
@@ -102,7 +111,9 @@ import type {
   LiveRunDetail,
   LiveRunWithStream,
   LiveRunCompact,
-  LiveSignal,
+  LiveInstrumentPage,
+  LiveTradePage,
+  SignalDeliveryPage,
   LiveAttachmentAccepted,
   AttachLiveSourceRequest,
   LiveSignalPage,
@@ -211,6 +222,22 @@ export class QTSurfer {
     return getLiveRun(runId);
   }
 
+  getLiveRunConditional(runId: string, ifNoneMatch?: string): Promise<LiveRunConditionalResult> {
+    return getLiveRunConditional(runId, ifNoneMatch);
+  }
+
+  listLiveRunDeliveries(runId: string, query?: LiveRunDeliveriesQuery): Promise<SignalDeliveryPage> {
+    return listLiveRunDeliveries(runId, query);
+  }
+
+  listLiveRunInstruments(runId: string, query?: LiveRunInstrumentsQuery): Promise<LiveInstrumentPage> {
+    return listLiveRunInstruments(runId, query);
+  }
+
+  listLiveRunTrades(runId: string, query?: LiveRunTradesQuery): Promise<LiveTradePage> {
+    return listLiveRunTrades(runId, query);
+  }
+
   rotateLiveStream(runId: string): Promise<LiveStreamUrl> {
     return rotateLiveStream(runId);
   }
@@ -260,7 +287,7 @@ export class QTSurfer {
 
   getLiveSignals(
     runId: string,
-    query?: { cursor?: string; instrument?: string; limit?: number; sinceMs?: number; type?: LiveSignal['type'] },
+    query?: LiveSignalsQuery,
   ): Promise<LiveSignalPage> {
     return getLiveSignals(runId, query);
   }
