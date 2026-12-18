@@ -106,3 +106,38 @@ run the requested sample count rather than the full product. Account limits are 
 Plateau ranking favors stable parameter neighbourhoods over isolated objective spikes. Walk-forward
 changes the sweep into per-fold optimize-then-score validation, so its rows represent folds rather
 than grid positions. `AbortSignal` requests cancellation while preserving completed rows.
+
+## Late attachment and offset sweeps
+
+Set `offset` to a duration from the first data point or an ISO-8601 date-time.
+`attachDelay` adds a duration and defaults to `0s`. The strategy sees its first
+point at or after the resulting time. The result reports `attachedAt` in epoch milliseconds.
+Leave both out to use the normal start of the prepared data.
+
+```ts
+const handle = await qts.sweep({
+  strategy: source, exchangeId: 'binance', instrument: 'BTC/USDT',
+  from: '2026-04-13T00:00:00Z', to: '2026-04-14T00:00:00Z',
+  params: { emaPeriod: { from: 8, to: 24, step: 2 } },
+  offsets: ['1m', '3m'], attachDelay: '5s',
+});
+
+console.log(handle.accepted.gridSize, handle.accepted.totalRuns);
+const { leaderboard } = await handle.result;
+console.log(leaderboard?.[0]?.byOffset);
+const atThreeMinutes = await handle.getResults({ offset: '3m' });
+const sensitivity = await handle.getSensitivity({ offset: '3m' });
+```
+
+A multi-offset sweep takes 2–16 distinct values of one kind and cannot use
+`offset` or `walkForward` in the same request. The plan counts parameter vectors
+times offsets. Each robust leaderboard row reports its worst completed trial and
+`byOffset` contains the individual trials. Use `order: 'natural'` for flat trial
+rows or pass one of the submitted offsets to read its own leaderboard and sensitivity.
+An unknown or out-of-range offset can return HTTP `400`. These reads reuse the existing
+sweep. The job identifiers depend on the execution engine version.
+
+Backtests and sweeps accept `baseConfig.emulator` to control how execution
+prices fills. Pool emulators set their own fees and default to `nextClose` on
+backtests and sweeps. Result KPIs include trade outcomes and sweep rows can
+report refused orders when the venue emulator rejects them.

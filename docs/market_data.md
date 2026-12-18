@@ -110,3 +110,17 @@ try {
 ```
 
 For older history or ranges, use [CEX dataset imports](datasets.md#importing-market-history).
+
+## Exchange listings
+
+```ts
+const page = await qts.getExchangeListings('binance', { segment: 'spot', limit: 50 });
+console.log(page.events, page.delaySeconds, page.visibleUntilMs);
+const next = await qts.getNextExchangeListings('binance', page);
+```
+
+Listing, removal, halt, and resume events arrive newest first. Filter by
+`segment`, `symbol`, `kind`, or `sinceMs` and use the server's cursor to
+preserve the query. The account plan controls the delay. A historical
+`precisionMs` bound points later than the first candle time, while a detected
+event's bound points earlier than the observation.

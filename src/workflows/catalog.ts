@@ -1,5 +1,8 @@
 import {
   listExchanges as apiListExchanges,
+  listExchangeListings as apiListExchangeListings,
+  type ExchangeListingPage,
+  type ListExchangeListingsData,
   listInstruments as apiListInstruments,
   listSegmentInstruments as apiListSegmentInstruments,
   type Exchange as ApiExchange,
@@ -9,6 +12,7 @@ import {
   type PoolListResponse,
 } from '@qtsurfer/api-client';
 import { QTSError } from '../errors';
+import { continuationQuery } from '../internal/continuation';
 import { requestFailed } from '../internal/requestError';
 
 /**
@@ -110,4 +114,24 @@ async function getCatalog(exchangeId: string, segment?: string): Promise<Catalog
   if (error) throw requestFailed('instruments call', error, response?.status);
   if (!data) throw new QTSError('Empty instruments response');
   return data;
+}
+
+/** Filters for an exchange's newest-first listing and delisting event history. */
+export type ExchangeListingsQuery = NonNullable<ListExchangeListingsData['query']>;
+
+/** Read the exchange's listing events after the delay applied to the caller's plan. */
+export async function getExchangeListings(exchangeId: string, query?: ExchangeListingsQuery): Promise<ExchangeListingPage> {
+  const { data, error, response } = await apiListExchangeListings({ path: { exchangeId }, query });
+  if (error) throw requestFailed('exchange listings call', error, response?.status);
+  if (!data) throw new QTSError('Empty exchange listings response');
+  return data;
+}
+
+/** Continue the listing history with the cursor and filters in the previous page. */
+export async function getNextExchangeListings(
+  exchangeId: string,
+  page: ExchangeListingPage,
+): Promise<ExchangeListingPage | undefined> {
+  const query = continuationQuery<ExchangeListingsQuery>(page, ['sinceMs', 'limit']);
+  return query ? getExchangeListings(exchangeId, query) : undefined;
 }

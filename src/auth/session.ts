@@ -1,3 +1,37 @@
+import type {
+  LivePaperEquityCurves,
+  ExchangeListingPage,
+  LiveAttachmentSignals,
+  LivePaperSummary,
+  LivePaperInstrumentList,
+  LivePaperPnl,
+  LivePaperRunsSummary,
+  LivePaperAccountList,
+  LivePaperCurvesAcrossRuns,
+} from '@qtsurfer/api-client';
+import {
+  getLiveRunPaperConditional,
+  getLiveRunPaperEquityConditional,
+  getLiveRunPaperEquityCurves,
+  getLiveRunPaperSummary,
+  getLiveRunPaperInstruments,
+  getNextLiveRunPaperInstruments,
+  getLiveRunPaperPnl,
+  getLivePaperRunsSummary,
+  getNextLivePaperRunsSummary,
+  getLivePaperAccounts,
+  getNextLivePaperAccounts,
+  getLivePaperCurvesAcrossRuns,
+  getNextLivePaperCurvesAcrossRuns,
+  type LivePaperSnapshot,
+  type LivePaperEquityCurvesQuery,
+  type LivePaperSummaryQuery,
+  type LivePaperInstrumentsQuery,
+  type LivePaperPnlQuery,
+  type LivePaperRunsSummaryQuery,
+  type LivePaperAccountsQuery,
+  type LivePaperCurvesAcrossRunsQuery,
+} from '../livePaper';
 import {
   authenticate as apiAuth,
   client as apiClient,
@@ -14,6 +48,9 @@ import {
 } from '../workflows/backtest';
 import {
   listExchanges,
+  getExchangeListings,
+  getNextExchangeListings,
+  type ExchangeListingsQuery,
   listInstruments,
   getPools,
   type Exchange,
@@ -80,6 +117,8 @@ import { getAccount as readAccount, getAccountUsage as readAccountUsage } from '
 import {
   LiveConnection,
   attachLiveSource,
+  getLiveAttachmentSignals,
+  deleteLiveAttachmentSignals,
   detachLiveSource,
   getLive,
   getLiveRun,
@@ -102,6 +141,7 @@ import {
   updateLive,
   updateLiveParams,
   type LiveConnectionOptions,
+  type LiveRunWatchOptions,
   type LiveCommandRequest,
   type LivePaperEquityQuery,
   type LiveRunConditionalResult,
@@ -300,6 +340,74 @@ export class AuthenticatedClient {
   listPublicLive(query?: { cursor?: string; limit?: number }): Promise<PublicLiveListResponse> {
     return this.withRefreshOn401(() => listPublicLive(query));
   }
+  getLiveRunPaperConditional(runId: string, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaper>> {
+    return this.withRefreshOn401(() => getLiveRunPaperConditional(runId, ifNoneMatch));
+  }
+
+  getLiveRunPaperEquityConditional(runId: string, query?: LivePaperEquityQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperEquityCurve>> {
+    return this.withRefreshOn401(() => getLiveRunPaperEquityConditional(runId, query, ifNoneMatch));
+  }
+
+  getLiveRunPaperEquityCurves(runId: string, query: LivePaperEquityCurvesQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperEquityCurves>> {
+    return this.withRefreshOn401(() => getLiveRunPaperEquityCurves(runId, query, ifNoneMatch));
+  }
+
+  getLiveRunPaperSummary(runId: string, query?: LivePaperSummaryQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperSummary>> {
+    return this.withRefreshOn401(() => getLiveRunPaperSummary(runId, query, ifNoneMatch));
+  }
+
+  getLiveRunPaperInstruments(runId: string, query?: LivePaperInstrumentsQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperInstrumentList>> {
+    return this.withRefreshOn401(() => getLiveRunPaperInstruments(runId, query, ifNoneMatch));
+  }
+
+  getNextLiveRunPaperInstruments(runId: string, page: LivePaperInstrumentList): Promise<LivePaperSnapshot<LivePaperInstrumentList> | undefined> {
+    return this.withRefreshOn401(() => getNextLiveRunPaperInstruments(runId, page));
+  }
+
+  getLiveRunPaperPnl(runId: string, query?: LivePaperPnlQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperPnl>> {
+    return this.withRefreshOn401(() => getLiveRunPaperPnl(runId, query, ifNoneMatch));
+  }
+
+  getLivePaperRunsSummary(query?: LivePaperRunsSummaryQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperRunsSummary>> {
+    return this.withRefreshOn401(() => getLivePaperRunsSummary(query, ifNoneMatch));
+  }
+
+  getNextLivePaperRunsSummary(page: LivePaperRunsSummary): Promise<LivePaperSnapshot<LivePaperRunsSummary> | undefined> {
+    return this.withRefreshOn401(() => getNextLivePaperRunsSummary(page));
+  }
+
+  getLivePaperAccounts(query?: LivePaperAccountsQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperAccountList>> {
+    return this.withRefreshOn401(() => getLivePaperAccounts(query, ifNoneMatch));
+  }
+
+  getNextLivePaperAccounts(page: LivePaperAccountList): Promise<LivePaperSnapshot<LivePaperAccountList> | undefined> {
+    return this.withRefreshOn401(() => getNextLivePaperAccounts(page));
+  }
+
+  getLivePaperCurvesAcrossRuns(query?: LivePaperCurvesAcrossRunsQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperCurvesAcrossRuns>> {
+    return this.withRefreshOn401(() => getLivePaperCurvesAcrossRuns(query, ifNoneMatch));
+  }
+
+  getNextLivePaperCurvesAcrossRuns(page: LivePaperCurvesAcrossRuns): Promise<LivePaperSnapshot<LivePaperCurvesAcrossRuns> | undefined> {
+    return this.withRefreshOn401(() => getNextLivePaperCurvesAcrossRuns(page));
+  }
+
+  getExchangeListings(exchangeId: string, query?: ExchangeListingsQuery): Promise<ExchangeListingPage> {
+    return this.withRefreshOn401(() => getExchangeListings(exchangeId, query));
+  }
+
+  getNextExchangeListings(exchangeId: string, page: ExchangeListingPage): Promise<ExchangeListingPage | undefined> {
+    return this.withRefreshOn401(() => getNextExchangeListings(exchangeId, page));
+  }
+
+  getLiveAttachmentSignals(runId: string, attachmentId: string): Promise<LiveAttachmentSignals> {
+    return this.withRefreshOn401(() => getLiveAttachmentSignals(runId, attachmentId));
+  }
+
+  deleteLiveAttachmentSignals(runId: string, attachmentId: string): Promise<void> {
+    return this.withRefreshOn401(() => deleteLiveAttachmentSignals(runId, attachmentId));
+  }
+
   getLiveRunPaper(runId: string): Promise<LivePaper> {
     return this.withRefreshOn401(() => getLiveRunPaper(runId));
   }
@@ -324,7 +432,7 @@ export class AuthenticatedClient {
   getNextLiveSignals(runId: string, page: LiveSignalPage): Promise<LiveSignalPage | undefined> {
     return this.withRefreshOn401(() => getNextLiveSignals(runId, page));
   }
-  connectLive(runId: string, options: LiveConnectionOptions): Promise<LiveConnection> {
+  connectLive(runId: string, options: LiveConnectionOptions | LiveRunWatchOptions): Promise<LiveConnection> {
     return this.withRefreshOn401(() => LiveConnection.connect(runId, options, () => this.withRefreshOn401(async () => {
       const { data, error, response } = await mintLiveConnectionToken();
       if (error || !data) throw new QTSAuthError(`Live token request failed: HTTP ${response?.status ?? 'unknown'}`, error);

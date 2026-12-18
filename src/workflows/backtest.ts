@@ -5,6 +5,8 @@ import {
   type EquityCurveOptions,
   type ResultMap,
   type SweepBaseConfig,
+  type LateAttachOffset,
+  type LateAttachDuration,
 } from '@qtsurfer/api-client';
 import { QTSCanceledError, QTSExecutionError } from '../errors';
 import {
@@ -63,11 +65,15 @@ export interface BacktestRequest {
   from: string;
   /** Date range end (same formats as `from`) */
   to: string;
+  /** Attach after a duration from the first data point or at an ISO-8601 date-time. */
+  offset?: LateAttachOffset;
+  /** Additional delay before attaching, default `0s`. */
+  attachDelay?: LateAttachDuration;
   /** When true, the worker uploads emitted signals to object storage. */
   storeSignals?: boolean;
   /** Optional server-side transform for the returned equity curve. */
   equityCurve?: EquityCurveOptions;
-  /** Capital, fee, and position-size overrides for this execution. */
+  /** Capital, fee, position-size, and execution emulator overrides for this execution. */
   baseConfig?: SweepBaseConfig;
   /**
    * Strategy-property values for this execution. Keys are declared property names;
@@ -182,6 +188,8 @@ async function executeStrategy(
     body: {
       prepareJobId,
       strategyId,
+      ...(req.offset !== undefined ? { offset: req.offset } : {}),
+      ...(req.attachDelay !== undefined ? { attachDelay: req.attachDelay } : {}),
       ...(req.storeSignals !== undefined ? { storeSignals: req.storeSignals } : {}),
       ...(req.equityCurve !== undefined ? { equityCurve: req.equityCurve } : {}),
       ...(req.baseConfig !== undefined ? { baseConfig: req.baseConfig } : {}),

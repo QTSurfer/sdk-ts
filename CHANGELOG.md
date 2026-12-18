@@ -1,5 +1,15 @@
 # @qtsurfer/sdk
 
+## 0.32.0
+
+### Minor Changes
+
+- Set `offset` and `attachDelay` on a backtest or sweep. Set `offsets` on a sweep to compare the same grid at several attach points, ranked by each vector's weakest offset. Read a single offset with the `offset` option on the result or sensitivity read.
+
+  Follow exchange listings with `getExchangeListings` and `getNextExchangeListings`. Read or delete an attachment's recorded signals with `getLiveAttachmentSignals` and `deleteLiveAttachmentSignals`. Read paper accounts, totals, and curves with typed snapshots that support ETags and report when the cached response is still current.
+
+  Watch an owned run for changes with `connectLive` or add `onRunChange` to an existing signal connection. Use `onRunSubscribed` to refresh REST state after subscribing and reconnecting.
+
 ## 0.31.0
 
 ### Minor Changes

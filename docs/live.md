@@ -378,3 +378,56 @@ account-level paper signals.
 
 The protocol is specified in the canonical
 [AsyncAPI contract](https://github.com/QTSurfer/qtsurfer-api/blob/main/asyncapi.yaml).
+
+## Watch changes to an owned run
+
+```ts
+function refreshRun() {
+  void qts.getLiveRun(runId).then(renderRun, console.error);
+  void qts.listLiveRunDeliveries(runId).then(renderDeliveries, console.error);
+}
+
+const watch = await qts.connectLive(runId, {
+  onRunSubscribed: refreshRun,
+  onRunChange({ changed }) {
+    if (changed.includes('run') || changed.includes('attachments')) {
+      void qts.getLiveRun(runId).then(renderRun, console.error);
+    }
+    if (changed.includes('deliveries')) {
+      void qts.listLiveRunDeliveries(runId).then(renderDeliveries, console.error);
+    }
+  },
+});
+```
+
+The `run:<runId>` channel is owner-only. Notices are best effort and carry
+invalidation hints without snapshots or replay. Refresh from REST on connection
+and after each reconnect. Ignore unfamiliar change values. Provide `onSignal` as
+well to receive both channels and retain sandbox signal-history support.
+
+## Paper summaries and stored attachment signals
+
+```ts
+const summary = await qts.getLiveRunPaperSummary(runId, { windows: '1h,24h' });
+const cached = await qts.getLiveRunPaperSummary(runId, { windows: '1h,24h' }, summary.etag);
+if (!cached.notModified) renderSummary(cached.data);
+
+const accounts = await qts.getLivePaperAccounts({ currency: 'USDT', limit: 50 });
+if (!accounts.notModified) {
+  const next = await qts.getNextLivePaperAccounts(accounts.data);
+}
+```
+
+Paper conditional reads can return `notModified: true` without a body. Keep
+the previous data and use the same query when revalidating. Continue paged
+resources through their corresponding `getNext…` method. Use
+`getLiveRunPaperInstruments` for sorted positions and outcomes, `getLiveRunPaperPnl`
+for interval buckets, `getLiveRunPaperEquityCurves` for several instruments in
+one request, and `getLivePaperRunsSummary` or `getLivePaperCurvesAcrossRuns` to
+summarize multiple runs. A currency curve sums across runs in that currency.
+
+A waiting run started with `storeSignals: true` records output for each
+attached source. `getLiveAttachmentSignals(runId, attachmentId)` reads the file
+locations, count, and upload state. Recorded files count towards storage
+limits. Once you finish with them, `deleteLiveAttachmentSignals(runId, attachmentId)`
+removes them.

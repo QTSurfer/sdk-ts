@@ -17,11 +17,11 @@ The hand-written guides mirror the SDK family structure. TypeDoc remains the gen
 
 - [Authentication](docs/auth.md)
 - [Account scopes, limits, and storage usage](docs/account.md)
-- [Market data: exchanges, instruments, and downloads](docs/market_data.md)
+- [Market data: exchanges, listings, instruments, and downloads](docs/market_data.md)
 - [Strategies and validation](docs/strategy.md)
 - [Backtests and parameter sweeps](docs/backtesting.md)
 - [Datasets and collections](docs/datasets.md)
-- [Live Execution: run details, instruments, trades, and signals](docs/live.md)
+- [Live Execution: run changes, signals, and paper trading](docs/live.md)
 - [Signal channels](docs/signals.md)
 - [API coverage](docs/api-coverage.md)
 

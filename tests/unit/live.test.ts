@@ -32,7 +32,7 @@ vi.mock('@qtsurfer/api-client', () => ({
   revokeLiveStream: apiRevokeLiveStream,
 }));
 
-const ok = <T>(data: T, status = 202) => ({ data, error: undefined, response: { status } as Response });
+const ok = <T>(data: T, status = 202) => ({ data, error: undefined, response: { status, headers: new Headers() } as Response });
 
 describe('live commands', () => {
   beforeEach(() => {
@@ -244,4 +244,24 @@ describe('live commands', () => {
       },
     });
   });
+  it('distinguishes a multi-instrument curve response from a bodyless 304', async () => {
+    const { getLiveRunPaperEquityCurves } = await import('../../src/livePaper');
+    const data = { curves: [] };
+    const headers = new Headers({ ETag: '"paper-1"' });
+    apiGetLiveRunPaperEquity
+      .mockResolvedValueOnce({ data, response: new Response(null, { status: 200, headers }) })
+      .mockResolvedValueOnce({ response: new Response(null, { status: 304, headers }) });
+
+    const query = { instruments: 'BTC/USDT,ETH/USDT', measure: 'totalPnl' } as const;
+    await expect(getLiveRunPaperEquityCurves('run-1', query)).resolves.toEqual({
+      notModified: false, etag: '"paper-1"', data,
+    });
+    await expect(getLiveRunPaperEquityCurves('run-1', query, '"paper-1"')).resolves.toEqual({
+      notModified: true, etag: '"paper-1"',
+    });
+    expect(apiGetLiveRunPaperEquity).toHaveBeenLastCalledWith({
+      path: { runId: 'run-1' }, query, headers: { 'If-None-Match': '"paper-1"' },
+    });
+  });
+
 });

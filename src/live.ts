@@ -2,9 +2,9 @@ import { Centrifuge, type Subscription } from 'centrifuge';
 import {
   getLive as apiGetLive,
   getLiveRun as apiGetLiveRun,
-  getLiveRunPaper as apiGetLiveRunPaper,
-  getLiveRunPaperEquity as apiGetLiveRunPaperEquity,
   getLiveRunSignals as apiGetLiveRunSignals,
+  getLiveAttachmentSignals as apiGetLiveAttachmentSignals,
+  deleteLiveAttachmentSignals as apiDeleteLiveAttachmentSignals,
   attachLiveSource as apiAttachLiveSource,
   detachLiveSource as apiDetachLiveSource,
   sendLiveCommand as apiSendLiveCommand,
@@ -35,9 +35,6 @@ import {
   type LiveInstrumentPage,
   type LiveTradePage,
   type SignalDeliveryPage,
-  type LivePaper,
-  type LivePaperEquityCurve,
-  type GetLiveRunPaperEquityData,
   type LiveStreamRevoked,
   type LiveStreamUrl,
   type LiveListResponse,
@@ -45,6 +42,7 @@ import {
   type StartLiveRequest,
   type AttachLiveSourceRequest,
   type LiveAttachmentAccepted,
+  type LiveAttachmentSignals,
   type UpdateLiveParamsRequest,
   type UpdateLiveRequest,
 } from '@qtsurfer/api-client';
@@ -54,21 +52,37 @@ import { requestFailed } from './internal/requestError';
 /** Default Centrifugo endpoint for the QTSurfer staging API. */
 export const DEFAULT_LIVE_URL = 'wss://rt.qtsurfer.net/connection/websocket';
 
-/** Callbacks for one live run's signal channel. */
+/** A notice naming the parts of a live run to read again. */
+export interface LiveRunChange {
+  v: 1;
+  runId: string;
+  /** Recognized values are `run`, `attachments`, and `deliveries`. Ignore values you do not know. */
+  changed: string[];
+  atMs: number;
+}
+
+/** Callbacks for one run's signals, and optionally its run-change notices. */
 export interface LiveConnectionOptions {
   /** Override the Centrifugo endpoint, for example in an integration test. */
   url?: string;
   /** Called for every signal published while subscribed. REST-only system signals are excluded. */
   onSignal: (signal: LiveSignal, offset?: number) => void;
-  /** Called when Centrifugo reports an asynchronous transport error. */
+  /** Receive best-effort run changes on the owner-only channel in addition to signals. */
+  onRunChange?: (notice: LiveRunChange) => void;
+  /** Read current REST state here after every successful run-change subscription, including reconnects. */
+  onRunSubscribed?: () => void;
+  /** Called when Centrifugo reports an asynchronous transport error or terminal unsubscribe. */
   onError?: (error: unknown) => void;
+}
+
+/** Connect to an owned run for change notices without subscribing to its signals. */
+export interface LiveRunWatchOptions extends Omit<LiveConnectionOptions, 'onSignal' | 'onRunChange'> {
+  onSignal?: undefined;
+  onRunChange: (notice: LiveRunChange) => void;
 }
 
 /** Thrown when a recorded-signal cursor fell behind the server's retention window. */
 export class LiveSignalCursorExpiredError extends QTSError {}
-
-/** Query options for reading one paper account or instrument curve. */
-export type LivePaperEquityQuery = NonNullable<GetLiveRunPaperEquityData['query']>;
 
 /** Filters, order, and cursor for retained signals. */
 export type LiveSignalsQuery = NonNullable<GetLiveRunSignalsData['query']>;
@@ -151,6 +165,20 @@ export async function detachLiveSource(
   return data;
 }
 
+/** Read an attachment's recording status and the download URLs for its Lastra files. */
+export async function getLiveAttachmentSignals(runId: string, attachmentId: string): Promise<LiveAttachmentSignals> {
+  const { data, error, response } = await apiGetLiveAttachmentSignals({ path: { runId, attachmentId } });
+  if (error) throw requestFailed('get live attachment signals call', error, response?.status);
+  if (!data) throw new QTSError('Empty attachment signals response');
+  return data;
+}
+
+/** Delete the recorded signal files of an attachment. */
+export async function deleteLiveAttachmentSignals(runId: string, attachmentId: string): Promise<void> {
+  const { error, response } = await apiDeleteLiveAttachmentSignals({ path: { runId, attachmentId } });
+  if (error) throw requestFailed('delete live attachment signals call', error, response?.status);
+}
+
 /** Read a strategy's current live run. */
 export async function getLive(strategyId: string): Promise<LiveRunWithStream> {
   const { data, error, response } = await apiGetLive({ path: { strategyId } });
@@ -214,48 +242,6 @@ export async function listLive(query?: { cursor?: string; limit?: number }): Pro
   if (error) throw requestFailed('list live call', error, response?.status);
   if (!data) throw new QTSError('Empty live-list response');
   return data;
-}
-
-/** Read paper-trading accounts and open positions for a run. */
-export async function getLiveRunPaper(runId: string): Promise<LivePaper> {
-  const { data, error, response } = await apiGetLiveRunPaper({ path: { runId } });
-  if (error) throw requestFailed('get live paper call', error, response?.status);
-  if (!data) throw new QTSError('Empty live-paper response');
-  return data;
-}
-
-/** Read one paper account's equity, or an instrument's realised/total PnL curve. */
-export async function getLiveRunPaperEquity(
-  runId: string,
-  query?: LivePaperEquityQuery,
-): Promise<LivePaperEquityCurve> {
-  const { data, error, response } = await apiGetLiveRunPaperEquity({ path: { runId }, query });
-  if (error) throw requestFailed('get live paper equity call', error, response?.status);
-  if (!data) throw new QTSError('Empty live-paper-equity response');
-  return data;
-}
-
-/** Continue a paper curve page while retaining every filter and output option. */
-export async function getNextLiveRunPaperEquity(
-  runId: string,
-  page: LivePaperEquityCurve,
-): Promise<LivePaperEquityCurve | undefined> {
-  const href = page._links?.next?.href;
-  if (!href) return undefined;
-  const params = new URL(href, 'https://api.qtsurfer.invalid').searchParams;
-  const cursor = params.get('cursor');
-  if (!cursor) throw new QTSError('Paper equity continuation link has no cursor');
-  return getLiveRunPaperEquity(runId, {
-    cursor,
-    ...(params.has('currency') ? { currency: params.get('currency')! } : {}),
-    ...(params.has('instrument') ? { instrument: params.get('instrument')! } : {}),
-    ...(params.has('measure') ? { measure: params.get('measure') as LivePaperEquityQuery['measure'] } : {}),
-    ...(params.has('sinceMs') ? { sinceMs: Number(params.get('sinceMs')) } : {}),
-    ...(params.has('outMode') ? { outMode: params.get('outMode') as LivePaperEquityQuery['outMode'] } : {}),
-    ...(params.has('resample') ? { resample: Number(params.get('resample')) } : {}),
-    ...(params.has('differential') ? { differential: params.get('differential') === 'true' } : {}),
-    ...(params.has('limit') ? { limit: Number(params.get('limit')) } : {}),
-  });
 }
 
 /** Stop a strategy's active live run. */
@@ -372,7 +358,7 @@ export async function getNextLiveSignals(
 }
 
 /**
- * A managed connection to one Live Execution signal channel.
+ * A managed connection to one run’s Live Execution channels.
  *
  * The official Centrifugo client handles reconnects, pings and token-refresh
  * scheduling. This wrapper supplies fresh QTSurfer connection tokens and maps
@@ -382,13 +368,13 @@ export class LiveConnection {
   private constructor(
     private readonly centrifuge: Centrifuge,
     private readonly runId: string,
-    private readonly subscription: Subscription,
+    private readonly signalSubscription: Subscription | undefined,
   ) {}
 
-  /** Connect and subscribe to `sig:<runId>`. */
+  /** Connect to the requested signal or owner-only run-change channels. */
   static async connect(
     runId: string,
-    options: LiveConnectionOptions,
+    options: LiveConnectionOptions | LiveRunWatchOptions,
     tokenProvider: () => Promise<string> = mintToken,
   ): Promise<LiveConnection> {
     const token = await tokenProvider();
@@ -398,17 +384,40 @@ export class LiveConnection {
     });
     centrifuge.on('error', (context) => options.onError?.(context));
 
-    const subscription = centrifuge.newSubscription(`sig:${runId}`);
-    subscription.on('publication', (context) => {
-      options.onSignal(context.data as LiveSignal, context.offset);
+    const { onSignal, onRunChange, onRunSubscribed, onError } = options;
+    const signalSubscription = onSignal ? centrifuge.newSubscription(`sig:${runId}`) : undefined;
+    signalSubscription?.on('publication', (context) => {
+      onSignal?.(context.data as LiveSignal, context.offset);
     });
-    subscription.on('unsubscribed', (context) => options.onError?.(context));
 
-    centrifuge.connect();
-    await centrifuge.ready();
-    subscription.subscribe();
-    await subscription.ready();
-    return new LiveConnection(centrifuge, runId, subscription);
+    const runSubscription = onRunChange ? centrifuge.newSubscription(`run:${runId}`) : undefined;
+    runSubscription?.on('publication', (context) => {
+      onRunChange?.(context.data as LiveRunChange);
+    });
+    if (onRunSubscribed) runSubscription?.on('subscribed', onRunSubscribed);
+
+    try {
+      centrifuge.connect();
+      await centrifuge.ready();
+      await Promise.all([signalSubscription, runSubscription].map(async (subscription) => {
+        if (!subscription) return;
+        let refusal: unknown;
+        subscription.on('unsubscribed', (context) => {
+          refusal = context;
+          onError?.(context);
+        });
+        subscription.subscribe();
+        try {
+          await subscription.ready();
+        } catch (error) {
+          throw refusal ?? error;
+        }
+      }));
+      return new LiveConnection(centrifuge, runId, signalSubscription);
+    } catch (error) {
+      centrifuge.disconnect();
+      throw error;
+    }
   }
 
   /**
@@ -419,7 +428,8 @@ export class LiveConnection {
    * `since`, and use REST `getLiveSignals()` for anything no longer retained.
    */
   async getSignalHistory(options: LiveSignalHistoryOptions = {}): Promise<LiveSignalHistory> {
-    const result = await this.subscription.history({ limit: options.limit ?? 300, since: options.since });
+    if (!this.signalSubscription) throw new QTSError('Connect with onSignal to read signal history');
+    const result = await this.signalSubscription.history({ limit: options.limit ?? 300, since: options.since });
     return {
       publications: result.publications.map((publication) => {
         if (publication.offset === undefined) {
@@ -450,3 +460,10 @@ async function mintToken(): Promise<string> {
   if (!data) throw new QTSError('Empty live connection-token response');
   return data.token;
 }
+
+export {
+  getLiveRunPaper,
+  getLiveRunPaperEquity,
+  getNextLiveRunPaperEquity,
+  type LivePaperEquityQuery,
+} from './livePaper';

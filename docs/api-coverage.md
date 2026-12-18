@@ -1,6 +1,6 @@
 # API coverage
 
-Measured against OpenAPI **0.128.81**: all 81 REST operation IDs are mapped below. Unless noted,
+Measured against OpenAPI **0.128.99**: all 90 REST operation IDs are mapped below. Unless noted,
 direct methods are available on both `QTSurfer` and `AuthenticatedClient`; the authenticated session
 refreshes its token once on `401`. `authenticate()` is a top-level helper. `Sweep` methods belong to
 the handle returned by `sweep()`, and cancellation is requested with an `AbortSignal`.
@@ -11,6 +11,7 @@ the handle returned by `sweep()`, and cancellation is requested with an `AbortSi
 | `getAccount` | `getAccount()`; `Account.scopes` reports enforced resource/action grants, `maxSweepCartesian` the full-grid cap, and `apiKeyExpiresAt` the API key's expiry when applicable. |
 | `getAccountUsage` | `getAccountUsage()`. |
 | `listExchanges` | `getExchanges()`. |
+| `listExchangeListings` | `getExchangeListings(exchangeId, query?)` and `getNextExchangeListings(exchangeId, page)`; each page reports the plan delay and visibility cutoff. |
 | `listInstruments` | `getInstruments(exchangeId)` for CEX, `getPools(exchangeId)` for DEX; default segment. |
 | `listSegmentInstruments` | `getInstruments(exchangeId, segment)` for CEX, `getPools(exchangeId, protocol)` for DEX. |
 | `downloadTickers` | `downloadTickers(...)` returns a `Blob`; `downloadTickersWithMetadata(...)` also exposes timestamp/provisional headers. |
@@ -24,9 +25,9 @@ the handle returned by `sweep()`, and cancellation is requested with an `AbortSi
 | `prepareBacktest` | Internal `ticker` (default) or `kline` preparation in `executeBacktest()` and `sweep()`; managed-exchange requests use the plan's default cadence and dataset requests use the version's own cadence. The transient `PrepareAccepted.cadence` is not returned by high-level workflows; explicit cadence and the accepted response remain generated-client operations. |
 | `getPrepareStatus` | Internal polling in `executeBacktest()` and `sweep()`; the temporary job ID is workflow-owned. |
 | `executeSweep` | `sweep()` submits the sweep and returns its lifecycle handle; incompatible compiled strategies fail with `QTSExecutionError` and status `409`. |
-| `getSweepResult` | `Sweep.result` polls; `Sweep.getResults(view?)` rereads results in another view. |
+| `getSweepResult` | `Sweep.result` polls; `Sweep.getResults(view?)` reads robust, natural, or single-offset results. |
 | `cancelSweep` | `AbortSignal` on `SweepOptions`; completed rows remain readable. |
-| `getSweepSensitivity` | `Sweep.getSensitivity(objective?)`. |
+| `getSweepSensitivity` | `Sweep.getSensitivity(objectiveOrOptions?)`; pass an offset to narrow the calculation. |
 | `getSweepRunEquityCurve` | `Sweep.getEquityCurve(runIx, options?)`. |
 | `executeBacktest` | Internal execution stage of `executeBacktest()`; incompatible compiled strategies fail with `QTSExecutionError` and status `409`. |
 | `cancelBacktest` | `AbortSignal` on `BacktestOptions`. |
@@ -46,7 +47,7 @@ the handle returned by `sweep()`, and cancellation is requested with an `AbortSi
 | `getCollection` | `getCollection(collectionId)` returns counts by dataset type when available. |
 | `updateCollection` | `updateCollection(collectionId, request)` renames the collection or changes its description. |
 | `deleteCollection` | `deleteCollection(collectionId)` returns its datasets to the root. |
-| `startLive` | `startLive(strategyId, request)` accepts zero or one initial source plus optional `warmFrom`, `sandbox`, and `sandboxMinutes`; without a source the run waits until `attachLiveSource()` is called. A `409` reports either an active run or an incompatible compiled strategy. |
+| `startLive` | `startLive(strategyId, request)` accepts zero or one initial source, optional `storeSignals` and `paper.emulator`, plus `warmFrom`, `sandbox`, and `sandboxMinutes`; without a source the run waits until `attachLiveSource()` is called. A `409` reports either an active run or an incompatible compiled strategy. |
 | `getLive` | `getLive(strategyId)` reads the owner's current or most recent run, including a sandbox run and its effective `warmFrom` and `sandboxMinutes` when present. |
 | `stopLive` | `stopLive(strategyId)`. |
 | `listLive` | `listLive(query?)` lists all runs owned by the caller, including sandbox and stopped runs. |
@@ -63,8 +64,16 @@ the handle returned by `sweep()`, and cancellation is requested with an `AbortSi
 | `listLiveRunDeliveries` | `listLiveRunDeliveries(runId, query?)` pages a run's deliveries across subscriptions. |
 | `listLiveRunInstruments` | `listLiveRunInstruments(runId, query?)` pages current and past instruments. |
 | `listLiveRunTrades` | `listLiveRunTrades(runId, query?)` pages closed paper trades, newest first. |
-| `getLiveRunPaper` | `getLiveRunPaper(runId)` reads simulated accounts and positions. |
-| `getLiveRunPaperEquity` | `getLiveRunPaperEquity(...)` returns the `LivePaperEquityCurve` shape; `getNextLiveRunPaperEquity(...)` retains curve filters and shaping options. Supports account equity and per-instrument `realisedPnl` / `totalPnl`. |
+| `getLiveRunPaper` | `getLiveRunPaper(runId)` reads simulated accounts and positions; `getLiveRunPaperConditional(runId, etag?)` also handles `304`. |
+| `getLiveRunPaperEquity` | `getLiveRunPaperEquity(...)` returns the `LivePaperEquityCurve` shape; `getNextLiveRunPaperEquity(...)` retains curve filters and shaping options. Supports account equity and per-instrument `realisedPnl` / `totalPnl`. Use `getLiveRunPaperEquityConditional()` for an ETag or `getLiveRunPaperEquityCurves()` to read several instruments. |
+| `getLiveAttachmentSignals` | `getLiveAttachmentSignals(runId, attachmentId)` reads signal file locations and metadata. |
+| `deleteLiveAttachmentSignals` | `deleteLiveAttachmentSignals(runId, attachmentId)` removes stored files. |
+| `getLiveRunPaperSummary` | `getLiveRunPaperSummary(runId, query?, etag?)` reads totals and rolling PnL windows. |
+| `getLiveRunPaperInstruments` | `getLiveRunPaperInstruments(runId, query?, etag?)` and its continuation helper page sorted or filtered instruments. |
+| `getLiveRunPaperPnl` | `getLiveRunPaperPnl(runId, query?, etag?)` reads hourly or daily buckets. |
+| `getLivePaperRunsSummary` | `getLivePaperRunsSummary(query?, etag?)` and its continuation helper page totals across runs. |
+| `getLivePaperAccounts` | `getLivePaperAccounts(query?, etag?)` and its continuation helper page accounts across runs. |
+| `getLivePaperCurvesAcrossRuns` | `getLivePaperCurvesAcrossRuns(query?, etag?)` reads aggregated currency curves or individual accounts. Continue account curves with `getNextLivePaperCurvesAcrossRuns(page)`. |
 | `mintLiveConnectionToken` | Internal to `connectLive()`; the SDK manages token minting and refresh rather than exposing a connection credential. |
 | `createSignalChannel` | Generated client. Choose channel visibility and store its secret webhook URL. |
 | `listSignalChannels` | Generated client. List the channels owned by the authenticated publisher. |
@@ -84,7 +93,7 @@ the handle returned by `sweep()`, and cancellation is requested with an `AbortSi
 | `getSignalSubscription` | Generated client. Inspect one subscription and its connected runs. |
 | `cancelSignalSubscription` | Generated client. Cancel a subscription and stop feeding its runs. |
 | `renewSignalSubscription` | Generated client. Extend a subscription with a new code for the same offer. |
-| `feedSignalSubscriptionRun` | Generated client. Associate one existing run with a subscription. |
+| `feedSignalSubscriptionRun` | Generated client. Associate an existing run with a subscription and optionally set its `dedupeMinutes` window. |
 | `stopFeedingSignalSubscriptionRun` | Generated client. Remove a run from a subscription. |
 | `listSignalDeliveries` | Generated client. Inspect the per-run outcome and retain the endpoint cursor. |
 | `publishSignalNoticeByHook` | Generated client. Use the secret hook credential in place of an API session. |
@@ -98,9 +107,10 @@ the optional plan `upgradeUrl` from API error payloads. An import refusal also e
 refusal is not retried; change the key grants or plan before trying again. Terminal execution errors
 expose `JobState.retryable` for an explicit caller decision about a later resubmission.
 
-AsyncAPI **0.4.0** is covered separately by `LiveConnection`: `connectLive()` manages the
-connection and `sig:<runId>` subscription, `getSignalHistory()` reads retained sandbox
+AsyncAPI **0.5.0** is covered separately by `LiveConnection`: `connectLive()` manages the
+connection and the `sig:<runId>` and owner-only `run:<runId>` subscriptions, `getSignalHistory()` reads retained sandbox
 publications and their stream positions, and `updateParams()` sends `live.params`. The official
 Centrifugo client handles ping, token refresh, and reconnect. History must be requested explicitly
 after reconnect; subscribing does not replay missed signals. Retention is limited and flushes can
 invalidate a saved position (error 112); retry without `since` and fill gaps from REST.
+Run-change notifications have no history. Use `onRunSubscribed` to refresh REST state after every successful subscription, including reconnects.

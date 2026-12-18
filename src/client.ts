@@ -1,3 +1,37 @@
+import type {
+  LivePaperEquityCurves,
+  ExchangeListingPage,
+  LiveAttachmentSignals,
+  LivePaperSummary,
+  LivePaperInstrumentList,
+  LivePaperPnl,
+  LivePaperRunsSummary,
+  LivePaperAccountList,
+  LivePaperCurvesAcrossRuns,
+} from '@qtsurfer/api-client';
+import {
+  getLiveRunPaperConditional,
+  getLiveRunPaperEquityConditional,
+  getLiveRunPaperEquityCurves,
+  getLiveRunPaperSummary,
+  getLiveRunPaperInstruments,
+  getNextLiveRunPaperInstruments,
+  getLiveRunPaperPnl,
+  getLivePaperRunsSummary,
+  getNextLivePaperRunsSummary,
+  getLivePaperAccounts,
+  getNextLivePaperAccounts,
+  getLivePaperCurvesAcrossRuns,
+  getNextLivePaperCurvesAcrossRuns,
+  type LivePaperSnapshot,
+  type LivePaperEquityCurvesQuery,
+  type LivePaperSummaryQuery,
+  type LivePaperInstrumentsQuery,
+  type LivePaperPnlQuery,
+  type LivePaperRunsSummaryQuery,
+  type LivePaperAccountsQuery,
+  type LivePaperCurvesAcrossRunsQuery,
+} from './livePaper';
 import { client as apiClient, withNetworkFailoverFetch } from '@qtsurfer/api-client';
 import {
   backtest,
@@ -7,6 +41,9 @@ import {
 } from './workflows/backtest';
 import {
   listExchanges,
+  getExchangeListings,
+  getNextExchangeListings,
+  type ExchangeListingsQuery,
   listInstruments,
   getPools,
   type Exchange,
@@ -72,6 +109,8 @@ import {
 import {
   LiveConnection,
   attachLiveSource,
+  getLiveAttachmentSignals,
+  deleteLiveAttachmentSignals,
   detachLiveSource,
   getLive,
   getLiveRun,
@@ -94,6 +133,7 @@ import {
   updateLive,
   updateLiveParams,
   type LiveConnectionOptions,
+  type LiveRunWatchOptions,
   type LiveCommandRequest,
   type LivePaperEquityQuery,
   type LiveRunConditionalResult,
@@ -194,10 +234,10 @@ export class QTSurfer {
     return getAccountUsage();
   }
 
-  /** Connect to a live run's real-time signal channel. */
+  /** Connect to a live run's signal channel, its owner-only change channel, or both. */
   connectLive(
     runId: string,
-    options: Omit<LiveConnectionOptions, 'url'>,
+    options: Omit<LiveConnectionOptions, 'url'> | Omit<LiveRunWatchOptions, 'url'>,
   ): Promise<LiveConnection> {
     return LiveConnection.connect(runId, { ...options, url: this.liveUrl });
   }
@@ -248,6 +288,74 @@ export class QTSurfer {
 
   listLive(query?: { cursor?: string; limit?: number }): Promise<LiveListResponse> {
     return listLive(query);
+  }
+
+  getLiveRunPaperConditional(runId: string, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaper>> {
+    return getLiveRunPaperConditional(runId, ifNoneMatch);
+  }
+
+  getLiveRunPaperEquityConditional(runId: string, query?: LivePaperEquityQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperEquityCurve>> {
+    return getLiveRunPaperEquityConditional(runId, query, ifNoneMatch);
+  }
+
+  getLiveRunPaperEquityCurves(runId: string, query: LivePaperEquityCurvesQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperEquityCurves>> {
+    return getLiveRunPaperEquityCurves(runId, query, ifNoneMatch);
+  }
+
+  getLiveRunPaperSummary(runId: string, query?: LivePaperSummaryQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperSummary>> {
+    return getLiveRunPaperSummary(runId, query, ifNoneMatch);
+  }
+
+  getLiveRunPaperInstruments(runId: string, query?: LivePaperInstrumentsQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperInstrumentList>> {
+    return getLiveRunPaperInstruments(runId, query, ifNoneMatch);
+  }
+
+  getNextLiveRunPaperInstruments(runId: string, page: LivePaperInstrumentList): Promise<LivePaperSnapshot<LivePaperInstrumentList> | undefined> {
+    return getNextLiveRunPaperInstruments(runId, page);
+  }
+
+  getLiveRunPaperPnl(runId: string, query?: LivePaperPnlQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperPnl>> {
+    return getLiveRunPaperPnl(runId, query, ifNoneMatch);
+  }
+
+  getLivePaperRunsSummary(query?: LivePaperRunsSummaryQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperRunsSummary>> {
+    return getLivePaperRunsSummary(query, ifNoneMatch);
+  }
+
+  getNextLivePaperRunsSummary(page: LivePaperRunsSummary): Promise<LivePaperSnapshot<LivePaperRunsSummary> | undefined> {
+    return getNextLivePaperRunsSummary(page);
+  }
+
+  getLivePaperAccounts(query?: LivePaperAccountsQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperAccountList>> {
+    return getLivePaperAccounts(query, ifNoneMatch);
+  }
+
+  getNextLivePaperAccounts(page: LivePaperAccountList): Promise<LivePaperSnapshot<LivePaperAccountList> | undefined> {
+    return getNextLivePaperAccounts(page);
+  }
+
+  getLivePaperCurvesAcrossRuns(query?: LivePaperCurvesAcrossRunsQuery, ifNoneMatch?: string): Promise<LivePaperSnapshot<LivePaperCurvesAcrossRuns>> {
+    return getLivePaperCurvesAcrossRuns(query, ifNoneMatch);
+  }
+
+  getNextLivePaperCurvesAcrossRuns(page: LivePaperCurvesAcrossRuns): Promise<LivePaperSnapshot<LivePaperCurvesAcrossRuns> | undefined> {
+    return getNextLivePaperCurvesAcrossRuns(page);
+  }
+
+  getExchangeListings(exchangeId: string, query?: ExchangeListingsQuery): Promise<ExchangeListingPage> {
+    return getExchangeListings(exchangeId, query);
+  }
+
+  getNextExchangeListings(exchangeId: string, page: ExchangeListingPage): Promise<ExchangeListingPage | undefined> {
+    return getNextExchangeListings(exchangeId, page);
+  }
+
+  getLiveAttachmentSignals(runId: string, attachmentId: string): Promise<LiveAttachmentSignals> {
+    return getLiveAttachmentSignals(runId, attachmentId);
+  }
+
+  deleteLiveAttachmentSignals(runId: string, attachmentId: string): Promise<void> {
+    return deleteLiveAttachmentSignals(runId, attachmentId);
   }
 
   getLiveRunPaper(runId: string): Promise<LivePaper> {

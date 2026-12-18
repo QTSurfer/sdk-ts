@@ -11,6 +11,9 @@ import {
   type ExecuteSweepRequest,
   type ExecuteSweepResult,
   type GetSweepResultData,
+  type LateAttachOffset,
+  type LateAttachDuration,
+  type SweepBaseConfig,
   type SweepHeatmap as ApiSweepHeatmap,
   type SweepHeatmapCell as ApiSweepHeatmapCell,
   type SweepMarginal as ApiSweepMarginal,
@@ -362,6 +365,14 @@ export interface SweepRequest {
    * shape of the answer. Omit to run an ordinary sweep.
    */
   walkForward?: SweepWalkForward;
+  /** Capital, fee, position-size, and execution emulator overrides. */
+  baseConfig?: SweepBaseConfig;
+  /** Late attachment at a duration from first data or an ISO-8601 date-time. */
+  offset?: LateAttachOffset;
+  /** Run the grid at 2–16 offsets of one kind. Incompatible with `offset` and `walkForward`. */
+  offsets?: LateAttachOffset[];
+  /** Additional delay applied at each attachment, default `0s`. */
+  attachDelay?: LateAttachDuration;
   /** Which trial curves to retain and how their points are transformed. */
   equityCurve?: EquityCurveRequest;
 }
@@ -394,6 +405,19 @@ export interface SweepProgressEvent {
    * events.
    */
   snapshot?: SweepProgress;
+}
+
+/** Select the leaderboard order and optionally inspect one of the sweep's offsets. */
+export interface SweepResultView {
+  order?: SweepOrder;
+  ranking?: SweepRanking;
+  offset?: LateAttachOffset;
+}
+
+/** Select the objective and optionally aggregate only the trials at one offset. */
+export interface SweepSensitivityOptions {
+  objective?: SweepObjective;
+  offset?: LateAttachOffset;
 }
 
 /** Tuning knobs for a {@link QTSurfer.sweep} invocation. */
@@ -600,12 +624,14 @@ export interface Sweep {
    * {@link AuthenticatedClient}'s refresh-on-401 policy.
    *
    * @param view which view to read; an absent property takes the platform
-   * default (`order: 'ranked'`, `ranking: 'plateau'`)
+   * default (`order: 'ranked'`, `ranking: 'plateau'`). For a multi-offset sweep,
+   * ranked rows show each vector's worst offset by default. Pass `offset` for one
+   * slice or read natural order for the flat rows across offsets.
    * @throws QTSError on any non-2xx response, with the HTTP status on `status`.
    */
-  getResults(view?: { order?: SweepOrder; ranking?: SweepRanking }): Promise<SweepResult>;
+  getResults(view?: SweepResultView): Promise<SweepResult>;
   /** @deprecated Use {@link Sweep.getResults}. */
-  results(view?: { order?: SweepOrder; ranking?: SweepRanking }): Promise<SweepResult>;
+  results(view?: SweepResultView): Promise<SweepResult>;
   /**
    * How the objective moves as each parameter moves — the question a
    * leaderboard cannot answer. A leaderboard says which point won; a sweep can
@@ -637,13 +663,13 @@ export interface Sweep {
    * Like every handle-scoped call, this does not take part in an
    * {@link AuthenticatedClient}'s refresh-on-401 policy.
    *
-   * @param objective which metric to aggregate; omit to use the objective the
-   * sweep was submitted with
+   * @param objectiveOrOptions metric or offset selection. Omit to use the sweep's
+   * objective and aggregate each vector at its worst offset for a multi-offset sweep.
    * @throws QTSError on any non-2xx response, with the HTTP status on `status`.
    */
-  getSensitivity(objective?: SweepObjective): Promise<SweepSensitivity>;
+  getSensitivity(objectiveOrOptions?: SweepObjective | SweepSensitivityOptions): Promise<SweepSensitivity>;
   /** @deprecated Use {@link Sweep.getSensitivity}. */
-  sensitivity(objective?: SweepObjective): Promise<SweepSensitivity>;
+  sensitivity(objectiveOrOptions?: SweepObjective | SweepSensitivityOptions): Promise<SweepSensitivity>;
 }
 
 // ---------------------------------------------------------------------------
@@ -697,6 +723,15 @@ export async function sweep(req: SweepRequest, opts: SweepOptions = {}): Promise
  */
 function validateRequest(req: SweepRequest): void {
   validatePrepareTarget('sweep', req);
+
+  if (req.offsets) {
+    if (req.offset !== undefined || req.walkForward !== undefined) {
+      throw new QTSError('sweep: offsets cannot be combined with offset or walkForward');
+    }
+    if (req.offsets.length < 2 || req.offsets.length > 16) {
+      throw new QTSError('sweep: offsets must contain 2 to 16 values');
+    }
+  }
 
   const names = Object.keys(req.params ?? {});
   if (names.length === 0) {
@@ -765,6 +800,10 @@ function buildSweepBody(req: SweepRequest, strategyId: string): ExecuteSweepRequ
   if (req.objective !== undefined) spec.objective = req.objective;
   const body: ExecuteSweepRequest = { strategyId, sweep: spec };
   if (req.equityCurve !== undefined) body.equityCurve = req.equityCurve;
+  if (req.baseConfig !== undefined) body.baseConfig = req.baseConfig;
+  if (req.offset !== undefined) body.offset = req.offset;
+  if (req.offsets !== undefined) body.offsets = req.offsets;
+  if (req.attachDelay !== undefined) body.attachDelay = req.attachDelay;
   if (req.walkForward) {
     body.walkForward = {
       folds: req.walkForward.folds,
@@ -860,17 +899,17 @@ function createHandle(
     if (!res.data) throw new QTSError('Empty sweep equity curve response');
     return res.data;
   };
-  const getResults = async (view: { order?: SweepOrder; ranking?: SweepRanking } = {}): Promise<SweepResult> => {
+  const getResults = async (view: SweepResultView = {}): Promise<SweepResult> => {
     const res = await getSweepResult({ path, ...viewQuery(view) });
     if (res.error) throw requestFailed('sweep results call', res.error, res.response?.status);
     if (!res.data) throw new QTSError('Empty sweep result response');
     return res.data;
   };
-  const getSensitivity = async (objective?: SweepObjective): Promise<SweepSensitivity> => {
-    const res = await getSweepSensitivity({
-      path,
-      ...(objective !== undefined ? { query: { objective } } : {}),
-    });
+  const getSensitivity = async (objectiveOrOptions?: SweepObjective | SweepSensitivityOptions): Promise<SweepSensitivity> => {
+    const query = typeof objectiveOrOptions === 'string'
+      ? { objective: objectiveOrOptions }
+      : objectiveOrOptions;
+    const res = await getSweepSensitivity({ path, ...(query === undefined ? {} : { query }) });
     if (res.error) throw requestFailed('sweep sensitivity call', res.error, res.response?.status);
     if (!res.data) throw new QTSError('Empty sweep sensitivity response');
     return res.data;
@@ -903,12 +942,13 @@ function createHandle(
  * preference. Left off entirely when neither is set, so a default read carries
  * no query string and takes the platform's own defaults.
  */
-function viewQuery(view: { order?: SweepOrder; ranking?: SweepRanking }): {
+function viewQuery(view: SweepResultView): {
   query?: NonNullable<GetSweepResultData['query']>;
 } {
   const query: NonNullable<GetSweepResultData['query']> = {};
   if (view.order !== undefined) query.order = view.order;
   if (view.ranking !== undefined) query.ranking = view.ranking;
+  if (view.offset !== undefined) query.offset = view.offset;
   return Object.keys(query).length > 0 ? { query } : {};
 }
 

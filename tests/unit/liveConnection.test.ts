@@ -111,4 +111,23 @@ describe('LiveConnection signal history', () => {
 
     await expect(live.getSignalHistory()).rejects.toThrow('Live signal history publication has no offset');
   });
+  it('delivers owner run-change notifications and signals when to refresh after subscriptions', async () => {
+    const { LiveConnection } = await import('../../src/live');
+    const onRunChange = vi.fn();
+    const onRunSubscribed = vi.fn();
+    const live = await LiveConnection.connect('run-1', { onRunChange, onRunSubscribed }, async () => 'token');
+    const publication = connection.subscriptionOn.mock.calls.find(([event]) => event === 'publication')?.[1];
+    const subscribed = connection.subscriptionOn.mock.calls.find(([event]) => event === 'subscribed')?.[1];
+    const notice = { v: 1, runId: 'run-1', changed: ['run', 'attachments'], atMs: 1790000000000 };
+
+    subscribed();
+    publication({ data: notice });
+    subscribed();
+
+    expect(connection.newSubscription).toHaveBeenCalledExactlyOnceWith('run:run-1');
+    expect(onRunChange).toHaveBeenCalledExactlyOnceWith(notice);
+    expect(onRunSubscribed).toHaveBeenCalledTimes(2);
+    await expect(live.getSignalHistory()).rejects.toThrow('Connect with onSignal');
+  });
+
 });
