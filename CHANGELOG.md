@@ -1,5 +1,13 @@
 # @qtsurfer/sdk
 
+## 0.34.0
+
+### Minor Changes
+
+- Choose the bar width a backtest or a sweep runs at with the new `cadence` option on `executeBacktest()` and `sweep()`, such as `cadence: '5m'`. Leave it out to take the default of your plan, or of the dataset. A cadence your plan does not include is refused with HTTP `402` and is not replaced. The cadence in force is reported back: as `cadence` on the backtest result, as `Sweep.cadence`, and on the final `preparing` event of `onProgress`, so a run that named none shows which one it got.
+
+  A `429` while a backtest, sweep or sweep group is being polled no longer ends the run. The SDK waits, as long as `Retry-After` says when it is sent (seconds or an HTTP date) and otherwise 1 s, 2 s, 4 s and so on up to 30 s, and asks again, whether the `429` comes from the API or from a proxy in front of it. The wait never runs past `timeoutMs` and ends at once on an `AbortSignal` that stops the poll. When the next wait would not fit in `timeoutMs`, the `429` is thrown with `retryAfter` set; `QTSPreparationError` and `QTSExecutionError` take an optional fourth `retryAfter` argument for this.
+
 ## 0.33.0
 
 ### Minor Changes

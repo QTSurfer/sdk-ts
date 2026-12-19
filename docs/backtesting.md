@@ -13,7 +13,8 @@ const qts = await authenticate(); // reads QTSURFER_APIKEY
 
 The high-level `executeBacktest()` and `sweep()` workflows use `ticker` by default. Set `type: 'kline'`
 to run a candle strategy against a dataset whose ready version has `type: 'klines'`; the candles
-are consumed as bars at the dataset version's own cadence. Ticker runs accept either dataset type.
+are consumed as bars at the dataset version's own cadence, unless you set `cadence` to a coarser
+exact multiple of it ([Choosing the cadence](#choosing-the-cadence)). Ticker runs accept either dataset type.
 The `type` passed to the SDK selects the prepare, execute, and polling routes consistently.
 A strategy that detaches its source ends its backtest or sweep trial early.
 The trial completes with the results produced up to that point. Detachment
@@ -34,14 +35,51 @@ const candleSweep = await qts.sweep({
 
 A `kline` prepare over a dataset that is not `klines` fails with `400`; check the ready dataset's
 `type` before submitting. Uploads are classified from their rows once ingested, so a candle CSV
-becomes `klines`. For managed exchange data, the plan determines which cadence labels are allowed
-and which is the default; the [API documentation](https://www.qtsurfer.com/docs/developers/api)
-lists them under “Cadences by plan”. The high-level `executeBacktest()` and `sweep()` workflows
-omit cadence and use that plan default. A dataset-backed prepare uses the dataset version's own
-cadence and is not limited by the plan. Explicit cadence remains available through the generated
-API client; a managed-exchange request for a cadence outside the plan returns HTTP `402`, with
-`retryable: false` and an optional `upgradeUrl`. A DEX venue id cannot be prepared directly; import
-the pool's history as a dataset first.
+becomes `klines`. A DEX venue id cannot be prepared directly; import the pool's history as a
+dataset first.
+
+## Choosing the cadence
+
+`executeBacktest()` and `sweep()` take an optional `cadence`, the bar width the range is prepared at.
+Every run of the request reads data of that width, so the same strategy can be run at several
+cadences by sending the same request with another `cadence`. It is part of what is prepared: another
+cadence is another run, and another sweep.
+
+```ts
+const result = await qts.executeBacktest({
+  strategy: source, exchangeId: 'binance', instrument: 'BTC/USDT', from, to,
+  cadence: '5m',
+});
+console.log(result.cadence); // '5m', the cadence in force
+
+const handle = await qts.sweep({
+  strategy: source, exchangeId: 'binance', instrument: 'BTC/USDT', from, to,
+  params: { emaPeriod: { from: 8, to: 24, step: 2 } },
+  cadence: '1h',
+}, { onProgress: (p) => p.cadence && console.log('prepared at', p.cadence) });
+console.log(handle.cadence);
+```
+
+| Data | Omitted `cadence` | Accepted values |
+| --- | --- | --- |
+| Managed exchange (`ticker` or `kline`) | The default of your plan, its finest cadence | `1s`, `5s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `8h`, `12h`, `1d`, `1w`, `1q`, held to your plan |
+| Your own dataset (`exchangeId: 'user'`) | The dataset version's own cadence | That cadence or any exact multiple of it, even outside the list above (`15s`); the plan does not limit it |
+
+The plan decides what a managed exchange offers. Which cadences each plan includes, and its default, are
+listed under “Cadences by plan” in the [API documentation](https://www.qtsurfer.com/docs/developers/api).
+A cadence your plan does not include is not swapped for another one: the prepare fails with
+`QTSPreparationError`, `status === 402`, `retryable: false` and, when the platform provides one, an
+`upgradeUrl`. A cadence finer than the data, or not an exact multiple of it, is `400`.
+
+**The cadence in force is the one the platform reports, so read it back rather than assuming it.** When
+you name none, your plan or the dataset decides, and that choice is what ran:
+
+- `executeBacktest()` resolves with it as `result.cadence`. The SDK adds it to the platform's result, which
+  does not carry it.
+- `sweep()` resolves with it as `handle.cadence`.
+- Both report it on the final `preparing` event of `onProgress`, next to `coverageRatio`.
+
+`sweepGroup()` has no `cadence`: the platform prepares every dataset itself, at the dataset's own cadence.
 
 If the platform has changed since a strategy was compiled, the execution submission can return
 `QTSExecutionError` with `status === 409`. The strategy was not queued. The SDK workflows compile
@@ -136,6 +174,31 @@ times offsets. Each robust leaderboard row reports its worst completed trial and
 rows or pass one of the submitted offsets to read its own leaderboard and sensitivity.
 An unknown or out-of-range offset can return HTTP `400`. These reads reuse the existing
 sweep. The job identifiers depend on the execution engine version.
+
+## Rate limits while polling
+
+A backtest, a sweep and a sweep group are polled until they finish, and a `429` on one of those reads
+does not end the run: the SDK waits and asks again. This covers the status of the data preparation, the
+result of a backtest, the leaderboard of a sweep and the result of a sweep group. A `429` can come from
+the API or from a proxy in front of it, and the proxy's answer may carry no `Retry-After` and no JSON body;
+the status alone is enough.
+
+- With a `Retry-After` header, in seconds or as an HTTP date, the SDK waits that long. A value of zero
+  or a date already past is treated as absent.
+- Without one, it waits 1 s, then 2 s, 4 s and so on, up to 30 s between reads. The count starts again after
+  any read that is not a `429`.
+- A wait never runs past the stage's `timeoutMs`. When the next wait would end after it, the SDK does not
+  sleep to the deadline: it throws the `429` as `QTSPreparationError` (preparation) or `QTSExecutionError`
+  (backtest, sweep or group), with `status === 429` and the header's value on `retryAfter`.
+- `AbortSignal` cuts a wait short wherever the signal already stops the poll: during the preparation of a
+  backtest or a sweep, and while a backtest executes, where it rejects with `QTSCanceledError` and cancels
+  the run as it does between two reads. A sweep and a sweep group keep polling after an abort, by design,
+  so that the rows already scored come back; their wait is not cut short, and `result` resolves once the
+  platform reports `CANCELLED`.
+
+Any other error status on those reads is still thrown at once; if it carries a `Retry-After`, such as a
+`503` does, the error exposes it as `retryAfter`. A `429` on the submission of a prepare, a backtest, a
+sweep or a group is not waited out; it rejects the call as before, with `status === 429`.
 
 Backtests and sweeps accept `baseConfig.emulator` to control how execution
 prices fills. Pool emulators set their own fees and default to `nextClose` on
@@ -353,6 +416,7 @@ A caller holding only the id uses `qts.cancelSweepGroup(groupId, { type })`.
 - `QTSExecutionError` (with `status`) reports a refused submit: `400` names every dataset that cannot
   run and why, `402` and `409` as for a sweep, `404` for a collection that does not exist or is not
   yours, `429` for capacity or your concurrency limit. `QTSStrategyCompileError` reports a strategy that
-  does not compile.
+  does not compile. A `429` while the group is polled is waited out instead
+  ([Rate limits while polling](#rate-limits-while-polling)).
 - The same submit again answers with the same `groupId` and `accepted.queued === false` and creates
   nothing. After an engine upgrade the same submit is a new group.

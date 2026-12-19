@@ -46,6 +46,19 @@ function err(e: unknown, status = 400) {
   return { data: undefined, error: e, response: { status } as Response };
 }
 
+/**
+ * A `429` as a proxy in front of the API sends it: an HTML body that is not JSON, and a
+ * `Retry-After` only when `retryAfter` is given.
+ */
+function rateLimited(retryAfter?: string, body: unknown = '<html>429 Too Many Requests</html>') {
+  const headers: Record<string, string> = retryAfter === undefined ? {} : { 'Retry-After': retryAfter };
+  return {
+    data: undefined,
+    error: body,
+    response: new Response(null, { status: 429, headers }),
+  };
+}
+
 const DATASETS = [
   {
     datasetId: 'ds_1',
@@ -578,5 +591,141 @@ describe('sweep group reads by id', () => {
 
     await expect(qts.getSweepGroupResult('grp-x')).rejects.toMatchObject({ status: 404 });
     await expect(qts.cancelSweepGroup('grp-x')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('sweep group 429 while polling', () => {
+  const mocks = [executeSweepGroup, getSweepGroupResult, cancelSweepGroup, compileStrategy];
+
+  beforeEach(async () => {
+    // An earlier test can leave a handle polling after it ends. With the mocks reset that poll
+    // dies at its next read; give it that moment on the real clock, then reset again so its
+    // last read is not counted by the test below.
+    mocks.forEach((m) => m.mockReset());
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    mocks.forEach((m) => m.mockReset());
+    vi.useFakeTimers();
+    stubPipeline();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('waits and polls the group again when a proxy answers 429 with no Retry-After', async () => {
+    getSweepGroupResult.mockResolvedValueOnce(rateLimited()).mockResolvedValue(ok(snapshot('COMPLETED')));
+
+    const { sweepGroup } = await import('../../src/workflows/sweepGroup');
+    const handle = await sweepGroup(REQ, FAST);
+    const settled = handle.result.then(() => undefined);
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(getSweepGroupResult).toHaveBeenCalledTimes(1);
+    expect(handle.state).toBe('executing');
+    await vi.advanceTimersByTimeAsync(1);
+    await settled;
+    expect((await handle.result).status).toBe('COMPLETED');
+    expect(getSweepGroupResult).toHaveBeenCalledTimes(2);
+    expect(handle.state).toBe('completed');
+  });
+
+  it('waits as long as Retry-After says, in seconds or as an HTTP date', async () => {
+    vi.setSystemTime(new Date('2026-12-19T10:00:00Z'));
+    getSweepGroupResult
+      .mockResolvedValueOnce(rateLimited('4'))
+      .mockResolvedValueOnce(rateLimited('Sat, 19 Dec 2026 10:00:09 GMT'))
+      .mockResolvedValue(ok(snapshot('COMPLETED')));
+
+    const { sweepGroup } = await import('../../src/workflows/sweepGroup');
+    const handle = await sweepGroup(REQ, FAST);
+
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(getSweepGroupResult).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(getSweepGroupResult).toHaveBeenCalledTimes(2);
+    // 4 s into the run, the date says 5 s more.
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(getSweepGroupResult).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await handle.result;
+    expect(getSweepGroupResult).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps polling after an abort, so the datasets already scored are still returned', async () => {
+    getSweepGroupResult
+      .mockResolvedValueOnce(rateLimited('60'))
+      .mockResolvedValue(ok(snapshot('CANCELLED')));
+    cancelSweepGroup.mockResolvedValue(ok({ status: 'cancelling', groupId: 'grp-1' }));
+
+    const { sweepGroup } = await import('../../src/workflows/sweepGroup');
+    const controller = new AbortController();
+    const handle = await sweepGroup(REQ, { ...FAST, signal: controller.signal });
+    const settled = handle.result.then(() => undefined);
+
+    await vi.advanceTimersByTimeAsync(20);
+    controller.abort();
+    expect(cancelSweepGroup).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(getSweepGroupResult).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settled;
+    expect((await handle.result).status).toBe('CANCELLED');
+    expect(handle.state).toBe('canceled');
+  });
+
+  it('rejects the result with the 429 and its Retry-After instead of waiting past timeoutMs', async () => {
+    getSweepGroupResult.mockResolvedValue(rateLimited('120'));
+
+    const { sweepGroup } = await import('../../src/workflows/sweepGroup');
+    const handle = await sweepGroup(REQ, { ...FAST, timeoutMs: 10_000 });
+    const settled = expect(handle.result).rejects.toMatchObject({
+      name: 'QTSExecutionError',
+      status: 429,
+      retryAfter: '120',
+    });
+
+    await vi.advanceTimersByTimeAsync(10);
+    await settled;
+    expect(handle.state).toBe('failed');
+  });
+
+  it('waits while the 429 fits inside timeoutMs and throws it once the next wait no longer fits', async () => {
+    // Own backoff 1 s, then 2 s; the third read is the one that no longer fits in 3.5 s.
+    getSweepGroupResult.mockResolvedValue(rateLimited());
+
+    const { sweepGroup } = await import('../../src/workflows/sweepGroup');
+    const handle = await sweepGroup(REQ, { ...FAST, timeoutMs: 3_500 });
+    const settled = expect(handle.result).rejects.toMatchObject({ status: 429 });
+
+    await vi.advanceTimersByTimeAsync(3_000);
+    await settled;
+    expect(getSweepGroupResult).toHaveBeenCalledTimes(3);
+  });
+
+  it('still rejects at once on any other HTTP error, carrying its Retry-After', async () => {
+    getSweepGroupResult.mockResolvedValue({
+      data: undefined,
+      error: { code: 503, message: 'busy' },
+      response: new Response(null, { status: 503, headers: { 'Retry-After': '30' } }),
+    });
+
+    const { sweepGroup } = await import('../../src/workflows/sweepGroup');
+    const handle = await sweepGroup(REQ, FAST);
+    await expect(handle.result).rejects.toMatchObject({
+      name: 'QTSExecutionError',
+      status: 503,
+      retryAfter: '30',
+    });
+    expect(getSweepGroupResult).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a 429 on the submission to the caller', async () => {
+    executeSweepGroup.mockResolvedValue(rateLimited('3', { code: 429, message: 'Too many.' }));
+
+    const { sweepGroup } = await import('../../src/workflows/sweepGroup');
+    await expect(sweepGroup(REQ, FAST)).rejects.toMatchObject({ name: 'QTSExecutionError', status: 429 });
+    expect(executeSweepGroup).toHaveBeenCalledTimes(1);
   });
 });

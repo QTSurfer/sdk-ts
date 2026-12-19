@@ -33,6 +33,25 @@ function err(e: unknown, status = 400) {
   return { data: undefined, error: e, response: { status } as Response };
 }
 
+/**
+ * A `429` as a proxy in front of the API sends it: an HTML body that is not JSON, and a
+ * `Retry-After` only when `retryAfter` is given.
+ */
+function rateLimited(retryAfter?: string, body: unknown = '<html>429 Too Many Requests</html>') {
+  const headers: Record<string, string> = retryAfter === undefined ? {} : { 'Retry-After': retryAfter };
+  return {
+    data: undefined,
+    error: body,
+    response: new Response(null, { status: 429, headers }),
+  };
+}
+
+const PREPARED = ok({ status: 'Completed', size: 1, completed: 1 });
+const RESULT_OK = ok({
+  state: { status: 'Completed', size: 1, completed: 1 },
+  results: { strategyId: 'strategy-abc', instrument: 'BTC/USDT', pnlTotal: 5 },
+});
+
 describe('backtest workflow', () => {
   beforeEach(() => {
     [
@@ -45,7 +64,10 @@ describe('backtest workflow', () => {
     ].forEach((m) => m.mockReset());
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it('runs the full happy path and returns ResultMap', async () => {
     compileStrategy.mockResolvedValue(ok({ strategyId: 'strategy-abc' }));
@@ -73,6 +95,7 @@ describe('backtest workflow', () => {
       strategyId: 'strategy-abc',
       instrument: 'BTC/USDT',
       pnlTotal: 42,
+      cadence: '1m',
     });
     expect(compileStrategy).toHaveBeenCalledTimes(1);
     expect(prepareBacktest).toHaveBeenCalledWith(
@@ -310,6 +333,7 @@ describe('backtest workflow', () => {
       strategyId: 'strategy-abc',
       instrument: 'BTC/USDT',
       pnlTotal: 7,
+      cadence: '1m',
     });
   });
 
@@ -410,5 +434,301 @@ describe('backtest workflow', () => {
         path: { exchangeId: 'binance', type: 'ticker', jobId: 'exec-abort' },
       }),
     );
+  });
+});
+
+describe('backtest cadence', () => {
+  beforeEach(() => {
+    [compileStrategy, prepareBacktest, getPrepareStatus, executeBacktest, getBacktestResult, cancelBacktest]
+      .forEach((m) => m.mockReset());
+    compileStrategy.mockResolvedValue(ok({ strategyId: 'strategy-abc' }));
+    getPrepareStatus.mockResolvedValue(PREPARED);
+    executeBacktest.mockResolvedValue(ok({ jobId: 'exec-1' }));
+    getBacktestResult.mockResolvedValue(RESULT_OK);
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('sends the requested cadence with the prepare and reports it on the result and in progress', async () => {
+    prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '5m' }));
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const onProgress = vi.fn();
+    const result = await backtest({ ...REQ, cadence: '5m' }, { onProgress, pollIntervalMs: 1 });
+
+    expect(prepareBacktest.mock.calls[0][0].body).toEqual({
+      instrument: 'BTC/USDT',
+      from: '2024-01-01',
+      to: '2024-01-02',
+      cadence: '5m',
+    });
+    expect(result.cadence).toBe('5m');
+    expect(result.pnlTotal).toBe(5);
+    // On the final `preparing` event, next to the coverage ratio.
+    const preparing = onProgress.mock.calls
+      .map((c) => c[0])
+      .filter((p) => p.stage === 'preparing' && p.cadence !== undefined);
+    expect(preparing).toEqual([{ stage: 'preparing', percent: 100, coverageRatio: undefined, cadence: '5m' }]);
+  });
+
+  it('reports the cadence the platform chose when none is requested, and sends no cadence key', async () => {
+    // A plan can only hold some cadences, so the default is the plan's; the effective value is
+    // the 202's, not what the SDK was asked for.
+    prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '3m' }));
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const result = await backtest(REQ, { pollIntervalMs: 1 });
+
+    expect(prepareBacktest.mock.calls[0][0].body).not.toHaveProperty('cadence');
+    expect(result.cadence).toBe('3m');
+  });
+
+  it('reports the cadence the platform answers even when it differs from the one requested', async () => {
+    prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '1h' }));
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const result = await backtest({ ...REQ, cadence: '1m' }, { pollIntervalMs: 1 });
+
+    expect(result.cadence).toBe('1h');
+  });
+
+  it('passes a cadence through for a dataset, outside the managed list', async () => {
+    prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '15s' }));
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const { instrument: _instrument, ...rest } = REQ;
+    const result = await backtest(
+      { ...rest, exchangeId: 'user', datasetId: 'ds_1', cadence: '15s' },
+      { pollIntervalMs: 1 },
+    );
+
+    expect(prepareBacktest.mock.calls[0][0].body).toEqual({
+      datasetId: 'ds_1',
+      from: '2024-01-01',
+      to: '2024-01-02',
+      cadence: '15s',
+    });
+    expect(result.cadence).toBe('15s');
+  });
+
+  it('surfaces a cadence the plan does not include as a non-retryable preparation error', async () => {
+    const body = {
+      code: 402,
+      message: 'cadence 1s is not included in your plan (free); it includes 3m, 5m',
+      retryable: false,
+      upgradeUrl: 'https://example.com/upgrade',
+    };
+    prepareBacktest.mockResolvedValue(err(body, 402));
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    await expect(backtest({ ...REQ, cadence: '1s' }, { pollIntervalMs: 1 })).rejects.toMatchObject({
+      name: 'QTSPreparationError',
+      status: 402,
+      retryable: false,
+      upgradeUrl: 'https://example.com/upgrade',
+    });
+    expect(executeBacktest).not.toHaveBeenCalled();
+  });
+});
+
+describe('backtest 429 while polling', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    [compileStrategy, prepareBacktest, getPrepareStatus, executeBacktest, getBacktestResult, cancelBacktest]
+      .forEach((m) => m.mockReset());
+    compileStrategy.mockResolvedValue(ok({ strategyId: 'strategy-abc' }));
+    prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '1m' }));
+    getPrepareStatus.mockResolvedValue(PREPARED);
+    executeBacktest.mockResolvedValue(ok({ jobId: 'exec-1' }));
+    getBacktestResult.mockResolvedValue(RESULT_OK);
+    cancelBacktest.mockResolvedValue(ok({ status: 'cancelling' }));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('waits and polls the prepare status again when a proxy answers 429 with no Retry-After', async () => {
+    getPrepareStatus.mockResolvedValueOnce(rateLimited()).mockResolvedValue(PREPARED);
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const promise = backtest(REQ, { pollIntervalMs: 1 });
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(getPrepareStatus).toHaveBeenCalledTimes(1);
+    expect(executeBacktest).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await promise;
+    expect(getPrepareStatus).toHaveBeenCalledTimes(2);
+    expect(result.pnlTotal).toBe(5);
+  });
+
+  it('grows its own wait across consecutive 429s: 1 s, then 2 s', async () => {
+    getPrepareStatus
+      .mockResolvedValueOnce(rateLimited())
+      .mockResolvedValueOnce(rateLimited('', {}))
+      .mockResolvedValue(PREPARED);
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const promise = backtest(REQ, { pollIntervalMs: 1 });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(getPrepareStatus).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(getPrepareStatus).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await promise;
+    expect(getPrepareStatus).toHaveBeenCalledTimes(3);
+  });
+
+  it('waits as long as Retry-After says, in seconds', async () => {
+    getPrepareStatus.mockResolvedValueOnce(rateLimited('7')).mockResolvedValue(PREPARED);
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const promise = backtest(REQ, { pollIntervalMs: 1 });
+
+    await vi.advanceTimersByTimeAsync(6999);
+    expect(getPrepareStatus).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await promise;
+    expect(getPrepareStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits until the HTTP date in Retry-After', async () => {
+    vi.setSystemTime(new Date('2026-12-19T10:00:00Z'));
+    getPrepareStatus
+      .mockResolvedValueOnce(rateLimited('Sat, 19 Dec 2026 10:00:05 GMT'))
+      .mockResolvedValue(PREPARED);
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const promise = backtest(REQ, { pollIntervalMs: 1 });
+
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(getPrepareStatus).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await promise;
+    expect(getPrepareStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits and polls the execution result again on 429', async () => {
+    getBacktestResult.mockResolvedValueOnce(rateLimited('2')).mockResolvedValue(RESULT_OK);
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const promise = backtest(REQ, { pollIntervalMs: 1 });
+
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(getBacktestResult).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await promise;
+    expect(getBacktestResult).toHaveBeenCalledTimes(2);
+    expect(result.pnlTotal).toBe(5);
+    expect(cancelBacktest).not.toHaveBeenCalled();
+  });
+
+  it('stops waiting when the caller aborts during the prepare wait', async () => {
+    getPrepareStatus.mockResolvedValue(rateLimited('60'));
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const { QTSCanceledError } = await import('../../src/errors');
+    const controller = new AbortController();
+    const promise = backtest(REQ, { signal: controller.signal, pollIntervalMs: 1 });
+    const settled = expect(promise).rejects.toBeInstanceOf(QTSCanceledError);
+
+    await vi.advanceTimersByTimeAsync(20);
+    controller.abort();
+    await settled;
+
+    // Nothing was left waiting behind it, and nothing was asked of the platform after.
+    expect(vi.getTimerCount()).toBe(0);
+    expect(getPrepareStatus).toHaveBeenCalledTimes(1);
+    expect(executeBacktest).not.toHaveBeenCalled();
+  });
+
+  it('cancels the execution when the caller aborts during an execute wait', async () => {
+    getBacktestResult.mockResolvedValue(rateLimited('60'));
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const { QTSCanceledError } = await import('../../src/errors');
+    const controller = new AbortController();
+    const promise = backtest(REQ, { signal: controller.signal, pollIntervalMs: 1 });
+    const settled = expect(promise).rejects.toBeInstanceOf(QTSCanceledError);
+
+    await vi.advanceTimersByTimeAsync(20);
+    controller.abort();
+    await settled;
+
+    expect(getBacktestResult).toHaveBeenCalledTimes(1);
+    expect(cancelBacktest).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { exchangeId: 'binance', type: 'ticker', jobId: 'exec-1' } }),
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('throws the 429 with its Retry-After instead of waiting past timeoutMs', async () => {
+    getPrepareStatus.mockResolvedValue(rateLimited('60'));
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const promise = backtest(REQ, { pollIntervalMs: 1, timeoutMs: 5_000 });
+    const settled = expect(promise).rejects.toMatchObject({
+      name: 'QTSPreparationError',
+      status: 429,
+      retryAfter: '60',
+    });
+
+    await vi.advanceTimersByTimeAsync(10);
+    await settled;
+    expect(getPrepareStatus).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('waits while the 429 fits inside timeoutMs, and throws it once the next wait no longer fits', async () => {
+    getBacktestResult.mockResolvedValue(rateLimited());
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const promise = backtest(REQ, { pollIntervalMs: 1, timeoutMs: 2_500 });
+    const settled = expect(promise).rejects.toMatchObject({ name: 'QTSExecutionError', status: 429 });
+
+    // 1 s fits in 2.5 s and is waited; the 2 s that follows would end at 3 s, past the deadline.
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getBacktestResult).toHaveBeenCalledTimes(2);
+    await settled;
+    expect(getBacktestResult).toHaveBeenCalledTimes(2);
+  });
+
+  it('still throws any other error status at once, carrying its Retry-After', async () => {
+    getPrepareStatus.mockResolvedValue({
+      data: undefined,
+      error: { code: 503, message: 'busy' },
+      response: new Response(null, { status: 503, headers: { 'Retry-After': '30' } }),
+    });
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    await expect(backtest(REQ, { pollIntervalMs: 1 })).rejects.toMatchObject({
+      name: 'QTSPreparationError',
+      status: 503,
+      retryAfter: '30',
+    });
+    expect(getPrepareStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves a 429 on the initial submissions to the caller', async () => {
+    prepareBacktest.mockResolvedValue(rateLimited('3', { code: 429, message: 'Too many active backtests.' }));
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    await expect(backtest(REQ, { pollIntervalMs: 1 })).rejects.toMatchObject({
+      name: 'QTSPreparationError',
+      status: 429,
+    });
+    expect(prepareBacktest).toHaveBeenCalledTimes(1);
+
+    prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '1m' }));
+    executeBacktest.mockResolvedValue(rateLimited(undefined, { code: 429, message: 'Too many.' }));
+    await expect(backtest(REQ, { pollIntervalMs: 1 })).rejects.toMatchObject({
+      name: 'QTSExecutionError',
+      status: 429,
+    });
+    expect(executeBacktest).toHaveBeenCalledTimes(1);
   });
 });

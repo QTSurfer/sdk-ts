@@ -4,9 +4,10 @@ import {
   prepareBacktest,
   type DataSourceType,
   type PrepareJobState,
+  type PrepareRequest,
 } from '@qtsurfer/api-client';
 import { QTSCanceledError, QTSError, QTSPreparationError, QTSStrategyCompileError } from '../errors';
-import { normalizeStatus, runStage, type StagePolicy } from './polling';
+import { normalizeStatus, pollRequest, runStage, type StagePolicy } from './polling';
 
 /** The only data source the workflows prepare against today. @internal */
 export const TICKER: DataSourceType = 'ticker';
@@ -63,6 +64,11 @@ export interface PrepareTarget {
   datasetVersionId?: string;
   from: string;
   to: string;
+  /**
+   * Bar width to prepare at, as `PrepareRequest.cadence` takes it. Left out of the request
+   * when unset, so the platform picks its default for the source.
+   */
+  cadence?: NonNullable<PrepareRequest['cadence']>;
 }
 
 /**
@@ -99,19 +105,34 @@ export interface PrepareRun {
   timeoutMs?: number;
   /** Called after each poll that reports size information. */
   onPercent?: (percent: number) => void;
-  /** Called once with the terminal state, so the caller can read its coverage. */
-  onPrepared?: (state: PrepareJobState) => void;
+  /**
+   * Called once with the terminal state, so the caller can read its coverage, and with the
+   * cadence the prepare ran at.
+   */
+  onPrepared?: (state: PrepareJobState, cadence: string) => void;
+}
+
+/** What a prepare resolved to. @internal */
+export interface PreparedDataset {
+  /** The prepare jobId, which is what identifies the prepared dataset. */
+  jobId: string;
+  /**
+   * The cadence in effect, as the `202` of the prepare reported it: the one asked for, or the
+   * default the platform applied when none was asked.
+   */
+  cadence: string;
 }
 
 /**
  * Submit a prepare and poll it to a terminal state.
  *
- * One implementation on purpose. Preparing is idempotent — the same instrument
- * and window always resolve to the same job — so a workflow that prepares on
- * every call duplicates no work, and that argument only holds while there is a
+ * One implementation on purpose. Preparing is idempotent — the same instrument,
+ * window and cadence always resolve to the same job — so a workflow that prepares
+ * on every call duplicates no work, and that argument only holds while there is a
  * single place where it is true.
  *
- * @returns the prepare jobId, which is what identifies the prepared dataset
+ * @returns the prepare jobId, which is what identifies the prepared dataset, and the cadence
+ * the platform prepared it at
  *
  * @internal
  */
@@ -119,7 +140,7 @@ export async function prepareDataset(
   target: PrepareTarget,
   policy: StagePolicy,
   run: PrepareRun = {},
-): Promise<string> {
+): Promise<PreparedDataset> {
   const { data, error, response } = await prepareBacktest({
     path: { exchangeId: target.exchangeId, type: target.type ?? TICKER },
     body: {
@@ -130,6 +151,7 @@ export async function prepareDataset(
         : {}),
       from: target.from,
       to: target.to,
+      ...(target.cadence !== undefined ? { cadence: target.cadence } : {}),
     },
     ...(run.signal ? { signal: run.signal } : {}),
   });
@@ -137,14 +159,21 @@ export async function prepareDataset(
   if (!data?.jobId) throw new QTSPreparationError('Missing jobId in prepare response');
 
   const prepareJobId = data.jobId;
+  // The 202 reports the cadence in effect, whether it was asked for or chosen by the platform.
+  const cadence = data.cadence;
   const state = await runStage(
     policy,
-    async ({ signal }) => {
-      const res = await getPrepareStatus({
-        path: { exchangeId: target.exchangeId, type: target.type ?? TICKER, jobId: prepareJobId },
-        signal,
-      });
-      if (res.error) throw new QTSPreparationError('Preparation status request failed', res.error, res.response?.status);
+    async (stage) => {
+      const res = await pollRequest(
+        stage,
+        () =>
+          getPrepareStatus({
+            path: { exchangeId: target.exchangeId, type: target.type ?? TICKER, jobId: prepareJobId },
+            signal: stage.signal,
+          }),
+        (cause, status, retryAfter) =>
+          new QTSPreparationError('Preparation status request failed', cause, status, retryAfter),
+      );
       if (!res.data) throw new QTSPreparationError('Empty preparation status response');
       return res.data;
     },
@@ -164,6 +193,6 @@ export async function prepareDataset(
   if (prepNorm === 'aborted') {
     throw new QTSCanceledError('Data preparation aborted');
   }
-  run.onPrepared?.(state);
-  return prepareJobId;
+  run.onPrepared?.(state, cadence);
+  return { jobId: prepareJobId, cadence };
 }

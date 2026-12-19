@@ -22,19 +22,19 @@ the handle returned by `sweep()`, `SweepGroup` methods to the handle returned by
 | `getStrategy` | `getStrategy(strategyId)`. |
 | `deleteStrategy` | `deleteStrategy(strategyId)`. |
 | `getStrategyCode` | `getStrategyCode(strategyId)`. |
-| `prepareBacktest` | Internal `ticker` (default) or `kline` preparation in `executeBacktest()` and `sweep()`; managed-exchange requests use the plan's default cadence and dataset requests use the version's own cadence. The transient `PrepareAccepted.cadence` is not returned by high-level workflows; explicit cadence and the accepted response remain generated-client operations. |
-| `getPrepareStatus` | Internal polling in `executeBacktest()` and `sweep()`; the temporary job ID is workflow-owned. |
+| `prepareBacktest` | Internal `ticker` (default) or `kline` preparation in `executeBacktest()` and `sweep()`. `cadence` on `BacktestRequest` and `SweepRequest` is sent as `PrepareRequest.cadence`; left out, managed-exchange requests use the plan's default and dataset requests the version's own cadence. `PrepareAccepted.cadence`, the cadence in effect, is returned as `BacktestResult.cadence` and `Sweep.cadence` and reported on the final `preparing` progress event; a cadence outside the plan is `402` and is not substituted. `sweepGroup()` prepares nothing and takes no cadence. |
+| `getPrepareStatus` | Internal polling in `executeBacktest()` and `sweep()`; the temporary job ID is workflow-owned. A `429` is waited out (`Retry-After`, otherwise 1 s doubling to 30 s) within `timeoutMs`; see [rate limits while polling](backtesting.md#rate-limits-while-polling). |
 | `executeSweep` | `sweep()` submits the sweep and returns its lifecycle handle; `attachContext` is sent with it and echoed on `Sweep.accepted` and the result. Incompatible compiled strategies fail with `QTSExecutionError` and status `409`. |
-| `getSweepResult` | `Sweep.result` polls; `Sweep.getResults(view?)` reads robust, natural, or single-offset results. |
+| `getSweepResult` | `Sweep.result` polls, waiting out a `429` as for `getPrepareStatus`; `Sweep.getResults(view?)` reads robust, natural, or single-offset results. |
 | `cancelSweep` | `AbortSignal` on `SweepOptions`; completed rows remain readable. |
 | `getSweepSensitivity` | `Sweep.getSensitivity(objectiveOrOptions?)`; pass an offset to narrow the calculation. |
 | `getSweepRunEquityCurve` | `Sweep.getEquityCurve(runIx, options?)`. |
 | `executeSweepGroup` | `sweepGroup(request, options?)` compiles the strategy, submits one grid over a collection (`collectionId`, optional `excludeDatasetIds`) or a list (`datasetIds`), and returns a `SweepGroup` handle that polls to a terminal status. Nothing is prepared by the caller; `offsets`, `walkForward` and `attachContext` are not accepted by a group. |
-| `getSweepGroupResult` | `SweepGroup.result` polls to `COMPLETED`, `PARTIAL` or `CANCELLED`; `SweepGroup.getResults({ rank? })` re-reads in another order; `getSweepGroupResult(groupId, { type?, rank? })` reads by id without the handle. |
+| `getSweepGroupResult` | `SweepGroup.result` polls to `COMPLETED`, `PARTIAL` or `CANCELLED`, waiting out a `429` as for `getPrepareStatus`; `SweepGroup.getResults({ rank? })` re-reads in another order; `getSweepGroupResult(groupId, { type?, rank? })` reads by id without the handle. |
 | `cancelSweepGroup` | `SweepGroup.cancel()` or an `AbortSignal` on `SweepGroupOptions`; `cancelSweepGroup(groupId, { type? })` cancels by id. The result resolves with the `CANCELLED` snapshot. |
 | `executeBacktest` | Internal execution stage of `executeBacktest()`; `attachContext` is sent with it and echoed on the result. Incompatible compiled strategies fail with `QTSExecutionError` and status `409`. |
 | `cancelBacktest` | `AbortSignal` on `BacktestOptions`. |
-| `getBacktestResult` | Internal polling stage of `executeBacktest()`; the job ID is workflow-owned. |
+| `getBacktestResult` | Internal polling stage of `executeBacktest()`; the job ID is workflow-owned. A `429` is waited out as for `getPrepareStatus`. |
 | `createDataset` | `createDataset()` opens the first upload session. |
 | `listDatasets` | `getDatasets({ includeDeleted?, collectionId? })`; deleted rows include `deletedAt`. |
 | `getDataset` | `getDataset(datasetId)`. |

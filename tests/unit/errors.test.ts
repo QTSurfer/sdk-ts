@@ -50,6 +50,15 @@ describe('error hierarchy', () => {
     expect(job.retryable).toBe(true);
   });
 
+  it('carries the server Retry-After on the stage errors that poll', () => {
+    const prep = new QTSPreparationError('Preparation status request failed', { code: 429 }, 429, '30');
+    expect(prep).toMatchObject({ status: 429, retryAfter: '30' });
+    const exec = new QTSExecutionError('Execution result request failed', { code: 429 }, 429, 'Sat, 19 Dec 2026 10:00:05 GMT');
+    expect(exec).toMatchObject({ status: 429, retryAfter: 'Sat, 19 Dec 2026 10:00:05 GMT' });
+    // Optional: the existing three-argument form is unchanged.
+    expect(new QTSExecutionError('Execution failed', undefined, 500).retryAfter).toBeUndefined();
+  });
+
   it('preserves the optional plan upgrade URL from a 402 response', () => {
     const denied = new QTSError('Plan required', {
       code: 'plan_required', message: 'Pro indicators need an eligible plan',

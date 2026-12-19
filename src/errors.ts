@@ -64,10 +64,14 @@ export class QTSStrategyCompileError extends QTSError {
  * Thrown when the data-preparation stage fails: submitting the prepare
  * request, polling its status, or a backend-reported preparation failure
  * (e.g. no data available for the requested range) all surface here.
+ *
+ * A `429` while polling the status is not a failure by itself: the SDK waits and asks again.
+ * It only surfaces here, with `status` `429` and the server's `retryAfter` when it sent one,
+ * when the wait would run past the stage's `timeoutMs`.
  */
 export class QTSPreparationError extends QTSError {
-  constructor(message: string, cause?: unknown, status?: number) {
-    super(message, cause, status);
+  constructor(message: string, cause?: unknown, status?: number, retryAfter?: string) {
+    super(message, cause, status, retryAfter);
     this.name = 'QTSPreparationError';
   }
 }
@@ -76,10 +80,14 @@ export class QTSPreparationError extends QTSError {
  * Thrown when the execute stage fails: submitting the execute request,
  * polling its result, or a backend-reported execution failure all surface
  * here.
+ *
+ * A `429` while polling the result is not a failure by itself: the SDK waits and asks again.
+ * It only surfaces here, with `status` `429` and the server's `retryAfter` when it sent one,
+ * when the wait would run past the stage's `timeoutMs`.
  */
 export class QTSExecutionError extends QTSError {
-  constructor(message: string, cause?: unknown, status?: number) {
-    super(message, cause, status);
+  constructor(message: string, cause?: unknown, status?: number, retryAfter?: string) {
+    super(message, cause, status, retryAfter);
     this.name = 'QTSExecutionError';
   }
 }

@@ -123,9 +123,10 @@ Orchestrates the full four-step workflow that the raw API exposes:
 1. **Compile** the strategy (`POST /strategy`), which answers synchronously with the `strategyId`.
 2. **Prepare** the data range (`POST /backtest/{exchange}/{type}/prepare`) and poll until `Completed`.
 3. **Execute** the backtest (`POST /backtest/{exchange}/{type}/execute`) and poll its result until `Completed`.
-4. Return the `ResultMap` (`pnlTotal`, `totalTrades`, `sharpeRatio`, `signalsUrl`, …).
+4. Return the `ResultMap` (`pnlTotal`, `totalTrades`, `sharpeRatio`, `signalsUrl`, …) with the `cadence` the data was prepared at.
 
 Polling uses exponential backoff (`intervalMs * 1.5`, capped at `maxIntervalMs`) with per-stage timeout.
+A `429` while polling is waited out, not raised: see [rate limits while polling](docs/backtesting.md#rate-limits-while-polling).
 The route type defaults to `ticker`; set `type: 'kline'` to run a candle strategy against a ready
 dataset whose `type` is `klines`. The same option is available to `sweep()`; see the
 [backtesting guide](docs/backtesting.md#backtests-and-parameter-sweeps).
@@ -135,6 +136,10 @@ Progress is emitted on every stage transition and after each poll whose `size > 
 Pass scalar `params` on this request to run with declared strategy-property values; the completed
 result echoes them in `result.params`. See the [backtesting guide](docs/backtesting.md#re-running-with-strategy-properties)
 for constraints and an example.
+
+Pass `cadence` (such as `'5m'`) to choose the bar width the data is prepared at; leave it out to take the
+default of your plan, or of the dataset. The effective value is on `result.cadence`, on `sweep()`'s
+handle, and on the final `preparing` progress event. See [cadence](docs/backtesting.md#choosing-the-cadence).
 
 Pass `attachContext` (a flat map of text to text, such as `{ 'risk.score': '72' }`) to give the
 strategy the data a notice carries live; it reads it in `onAttach` and the result echoes it. It is

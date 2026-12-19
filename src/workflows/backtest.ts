@@ -3,6 +3,7 @@ import {
   executeBacktest,
   getBacktestResult,
   type EquityCurveOptions,
+  type PrepareRequest,
   type ResultMap,
   type SweepBaseConfig,
   type LateAttachOffset,
@@ -12,6 +13,7 @@ import { QTSCanceledError, QTSExecutionError } from '../errors';
 import {
   buildStagePolicy,
   normalizeStatus,
+  pollRequest,
   runStage,
   type StagePolicy,
 } from '../internal/polling';
@@ -19,6 +21,7 @@ import {
   compileStrategySource,
   prepareDataset,
   validatePrepareTarget,
+  type PreparedDataset,
 } from '../internal/preparation';
 
 /**
@@ -65,6 +68,21 @@ export interface BacktestRequest {
   from: string;
   /** Date range end (same formats as `from`) */
   to: string;
+  /**
+   * Bar width the data is prepared at, such as `'1m'` or `'1h'`. Omit it to take the platform
+   * default: on a managed exchange, the finest cadence your plan includes; on a dataset you
+   * uploaded, the dataset version's own cadence. The ones a managed exchange offers are `1s`,
+   * `5s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `8h`, `12h`, `1d`, `1w` and `1q`;
+   * a dataset also takes any exact multiple of its own cadence, even outside that list.
+   *
+   * A cadence your plan does not include is refused with `402`, as {@link QTSPreparationError}
+   * with `retryable: false`; the platform does not substitute another. A cadence that is finer
+   * than the data, or not an exact multiple of it, is `400`. Read the cadence that was in force
+   * from `cadence` on the {@link BacktestResult} or from `onProgress`, not from this field.
+   *
+   * It is part of what is prepared, so the same range at another cadence is another run.
+   */
+  cadence?: NonNullable<PrepareRequest['cadence']>;
   /** Attach after a duration from the first data point or at an ISO-8601 date-time. */
   offset?: LateAttachOffset;
   /** Additional delay before attaching, default `0s`. */
@@ -98,12 +116,22 @@ export interface BacktestRequest {
 
 /**
  * Resolved value of the backtest workflow (see {@link QTSurfer.backtest}).
- * Alias for api-client's `ResultMap` — always includes core fields
+ * api-client's `ResultMap` — always includes core fields
  * (`hostName`, `iops`, `instrument`); yield metrics (`pnlTotal`,
  * `totalTrades`, `equityCurve`, etc.) are only present once the strategy
- * has emitted at least one trade.
+ * has emitted at least one trade — plus the `cadence` the data was prepared at.
  */
-export type BacktestResult = ResultMap;
+export type BacktestResult = ResultMap & {
+  /**
+   * The cadence the run read, as the platform reported it when it accepted the prepare: the one
+   * set on {@link BacktestRequest.cadence}, or the default it applied when none was set. This
+   * is the effective value; a request that named none gets whatever its plan or dataset
+   * dictates, so read it here rather than assuming.
+   *
+   * Added by the SDK from the prepare stage; the platform's own result does not carry it.
+   */
+  cadence: string;
+};
 
 /** The three sequential stages {@link QTSurfer.backtest} moves through, in order. */
 export type BacktestStage = 'compiling' | 'preparing' | 'executing';
@@ -118,6 +146,12 @@ export interface BacktestProgress {
    * final `preparing` event.
    */
   coverageRatio?: number;
+  /**
+   * The cadence the data was prepared at, as the platform reported it: the one requested, or
+   * the default it applied. Present only on the final `preparing` event, and the same value as
+   * `cadence` on the {@link BacktestResult}.
+   */
+  cadence?: string;
 }
 
 export interface BacktestOptions {
@@ -151,18 +185,21 @@ export async function backtest(
 
   // 2. Prepare data
   opts.onProgress?.({ stage: 'preparing' });
-  const prepareJobId = await prepareData(req, policy, opts);
+  const prepared = await prepareData(req, policy, opts);
 
   // 3. Execute
   opts.onProgress?.({ stage: 'executing' });
-  return executeStrategy(req, prepareJobId, strategyId, policy, opts);
+  const result = await executeStrategy(req, prepared.jobId, strategyId, policy, opts);
+  // A new object rather than a field written onto the platform's result: the cadence belongs
+  // to the prepare, not to what the engine reported.
+  return { ...result, cadence: prepared.cadence };
 }
 
 function prepareData(
   req: BacktestRequest,
   policy: StagePolicy,
   opts: BacktestOptions,
-): Promise<string> {
+): Promise<PreparedDataset> {
   return prepareDataset(
     {
       exchangeId: req.exchangeId,
@@ -172,6 +209,7 @@ function prepareData(
       ...(req.datasetVersionId !== undefined ? { datasetVersionId: req.datasetVersionId } : {}),
       from: req.from,
       to: req.to,
+      ...(req.cadence !== undefined ? { cadence: req.cadence } : {}),
     },
     policy,
     {
@@ -179,12 +217,14 @@ function prepareData(
       ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
       onPercent: (percent) => opts.onProgress?.({ stage: 'preparing', percent }),
       // Surface the backend's coverage ratio for the prepared window (spec 0.98.0) on the
-      // final preparing event, so callers can react to a partially-covered range.
-      onPrepared: (state) =>
+      // final preparing event, so callers can react to a partially-covered range, together
+      // with the cadence the platform prepared it at.
+      onPrepared: (state, cadence) =>
         opts.onProgress?.({
           stage: 'preparing',
           percent: 100,
           coverageRatio: state.coverageRatio,
+          cadence,
         }),
     },
   );
@@ -196,7 +236,7 @@ async function executeStrategy(
   strategyId: string,
   policy: StagePolicy,
   opts: BacktestOptions,
-): Promise<BacktestResult> {
+): Promise<ResultMap> {
   const { data, error, response } = await executeBacktest({
     path: { exchangeId: req.exchangeId, type: req.type ?? 'ticker' },
     body: {
@@ -220,12 +260,17 @@ async function executeStrategy(
   try {
     const finalResult = await runStage(
       policy,
-      async ({ signal }) => {
-        const res = await getBacktestResult({
-          path: { exchangeId: req.exchangeId, type: req.type ?? 'ticker', jobId: executeJobId },
-          signal,
-        });
-        if (res.error) throw new QTSExecutionError('Execution result request failed', res.error, res.response?.status);
+      async (stage) => {
+        const res = await pollRequest(
+          stage,
+          () =>
+            getBacktestResult({
+              path: { exchangeId: req.exchangeId, type: req.type ?? 'ticker', jobId: executeJobId },
+              signal: stage.signal,
+            }),
+          (cause, status, retryAfter) =>
+            new QTSExecutionError('Execution result request failed', cause, status, retryAfter),
+        );
         if (!res.data) throw new QTSExecutionError('Empty execution result response');
         // A 202 carries an empty body: no `state`, so the spread yields an undefined status and
         // the retry predicate keeps polling. That is the intended handling, not a coincidence —

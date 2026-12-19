@@ -19,6 +19,7 @@ import { QTSCanceledError, QTSError, QTSExecutionError } from '../errors';
 import {
   buildStagePolicy,
   normalizeStatus,
+  pollRequest,
   runStage,
   type StagePolicy,
 } from '../internal/polling';
@@ -507,15 +508,13 @@ function createHandle(
       // below asks the platform to stop instead.
       const finalResult = await runStage(
         policy,
-        async ({ signal }) => {
-          const res = await apiGetSweepGroupResult({ path, ...withQuery, signal });
-          if (res.error) {
-            throw new QTSExecutionError(
-              'Sweep group result request failed',
-              res.error,
-              res.response?.status,
-            );
-          }
+        async (stage) => {
+          const res = await pollRequest(
+            stage,
+            () => apiGetSweepGroupResult({ path, ...withQuery, signal: stage.signal }),
+            (cause, status, retryAfter) =>
+              new QTSExecutionError('Sweep group result request failed', cause, status, retryAfter),
+          );
           if (!res.data) throw new QTSExecutionError('Empty sweep group result response');
           return res.data;
         },

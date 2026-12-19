@@ -43,6 +43,19 @@ function err(e: unknown, status = 400) {
   return { data: undefined, error: e, response: { status } as Response };
 }
 
+/**
+ * A `429` as a proxy in front of the API sends it: an HTML body that is not JSON, and a
+ * `Retry-After` only when `retryAfter` is given.
+ */
+function rateLimited(retryAfter?: string, body: unknown = '<html>429 Too Many Requests</html>') {
+  const headers: Record<string, string> = retryAfter === undefined ? {} : { 'Retry-After': retryAfter };
+  return {
+    data: undefined,
+    error: body,
+    response: new Response(null, { status: 429, headers }),
+  };
+}
+
 function progress(done: number, total: number, failedShards = 0, pendingShards = 0) {
   return {
     done,
@@ -130,7 +143,10 @@ describe('sweep workflow', () => {
     stubPipeline();
   });
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   // ---- submission ----
 
@@ -665,5 +681,224 @@ describe('sweep workflow', () => {
       path: { exchangeId: 'binance', type: 'ticker', requestId: 'prep-1', sweepId: 'swp-1', runIx: 3 },
       query: { outMode: 'ARRAY', resample: 100 },
     });
+  });
+});
+
+describe('sweep cadence', () => {
+  beforeEach(() => {
+    [
+      compileStrategy,
+      prepareBacktest,
+      getPrepareStatus,
+      executeSweep,
+      getSweepResult,
+      getSweepSensitivity,
+      getSweepRunEquityCurve,
+      cancelSweep,
+    ].forEach((m) => m.mockReset());
+    stubPipeline();
+    getSweepResult.mockResolvedValue(ok(completed()));
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('sends the requested cadence with the prepare and reports it on the handle and in progress', async () => {
+    prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '5m' }));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const events: Array<{ stage: string; cadence?: string; coverageRatio?: number }> = [];
+    const handle = await sweep({ ...REQ, cadence: '5m' }, { ...FAST, onProgress: (p) => events.push(p) });
+    await handle.result;
+
+    expect(prepareBacktest.mock.calls[0][0].body).toEqual({
+      instrument: 'BTC/USDT',
+      from: REQ.from,
+      to: REQ.to,
+      cadence: '5m',
+    });
+    expect(handle.cadence).toBe('5m');
+    // On the final `preparing` event, next to the coverage ratio.
+    const withCadence = events.filter((e) => e.cadence !== undefined);
+    expect(withCadence).toHaveLength(1);
+    expect(withCadence[0]).toMatchObject({ stage: 'preparing', cadence: '5m', coverageRatio: 0.98 });
+  });
+
+  it('reports the cadence the platform chose when none is requested, and sends no cadence key', async () => {
+    prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '3m' }));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const handle = await sweep(REQ, FAST);
+    await handle.result;
+
+    expect(prepareBacktest.mock.calls[0][0].body).not.toHaveProperty('cadence');
+    expect(handle.cadence).toBe('3m');
+  });
+
+  it('reports the cadence the platform answers even when it differs from the one requested', async () => {
+    prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '1h' }));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const handle = await sweep({ ...REQ, cadence: '1m' }, FAST);
+
+    expect(handle.cadence).toBe('1h');
+  });
+
+  it('surfaces a cadence the plan does not include as a non-retryable preparation error', async () => {
+    prepareBacktest.mockResolvedValue(
+      err({ code: 402, message: 'cadence 1s is not included in your plan', retryable: false }, 402),
+    );
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    await expect(sweep({ ...REQ, cadence: '1s' }, FAST)).rejects.toMatchObject({
+      name: 'QTSPreparationError',
+      status: 402,
+      retryable: false,
+    });
+    expect(executeSweep).not.toHaveBeenCalled();
+  });
+});
+
+describe('sweep 429 while polling', () => {
+  const mocks = [
+    compileStrategy,
+    prepareBacktest,
+    getPrepareStatus,
+    executeSweep,
+    getSweepResult,
+    getSweepSensitivity,
+    getSweepRunEquityCurve,
+    cancelSweep,
+  ];
+
+  beforeEach(async () => {
+    // An earlier test can leave a handle polling after it ends. With the mocks reset that poll
+    // dies at its next read; give it that moment on the real clock, then reset again so its
+    // last read is not counted by the test below.
+    mocks.forEach((m) => m.mockReset());
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    mocks.forEach((m) => m.mockReset());
+    vi.useFakeTimers();
+    stubPipeline();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('waits and polls the leaderboard again when a proxy answers 429 with no Retry-After', async () => {
+    getSweepResult.mockResolvedValueOnce(rateLimited()).mockResolvedValue(ok(completed()));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const handle = await sweep(REQ, FAST);
+    const result = handle.result;
+    const settled = result.then(() => undefined);
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(getSweepResult).toHaveBeenCalledTimes(1);
+    expect(handle.state).toBe('executing');
+    await vi.advanceTimersByTimeAsync(1);
+    await settled;
+    expect((await result).status).toBe('COMPLETED');
+    expect(getSweepResult).toHaveBeenCalledTimes(2);
+    expect(handle.state).toBe('completed');
+  });
+
+  it('waits as long as Retry-After says', async () => {
+    getSweepResult.mockResolvedValueOnce(rateLimited('9')).mockResolvedValue(ok(completed()));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const handle = await sweep(REQ, FAST);
+
+    await vi.advanceTimersByTimeAsync(8_999);
+    expect(getSweepResult).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await handle.result;
+    expect(getSweepResult).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps polling after an abort, so the rows already scored are still returned', async () => {
+    // The poll runs without the caller's signal on purpose; a 429 wait must not change that.
+    // Aborting asks the platform to cancel, and the result is the CANCELLED snapshot.
+    getSweepResult
+      .mockResolvedValueOnce(rateLimited('60'))
+      .mockResolvedValue(
+        ok(snapshot('CANCELLED', { leaderboardSize: 1, leaderboard: [row(2, 1.5)] })),
+      );
+    cancelSweep.mockResolvedValue(ok({ status: 'cancelling', sweepId: 'swp-1' }));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const controller = new AbortController();
+    const handle = await sweep(REQ, { ...FAST, signal: controller.signal });
+    const settled = handle.result.then(() => undefined);
+
+    await vi.advanceTimersByTimeAsync(20);
+    controller.abort();
+    expect(cancelSweep).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(getSweepResult).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settled;
+
+    expect((await handle.result).status).toBe('CANCELLED');
+    expect(handle.state).toBe('canceled');
+  });
+
+  it('rejects the result with the 429 and its Retry-After instead of waiting past timeoutMs', async () => {
+    getSweepResult.mockResolvedValue(rateLimited('120'));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const handle = await sweep(REQ, { ...FAST, timeoutMs: 10_000 });
+    const settled = expect(handle.result).rejects.toMatchObject({
+      name: 'QTSExecutionError',
+      status: 429,
+      retryAfter: '120',
+    });
+
+    await vi.advanceTimersByTimeAsync(10);
+    await settled;
+    expect(handle.state).toBe('failed');
+    expect(getSweepResult).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting when the caller aborts during the prepare wait, before the sweep exists', async () => {
+    getPrepareStatus.mockResolvedValue(rateLimited('60'));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const { QTSCanceledError } = await import('../../src/errors');
+    const controller = new AbortController();
+    const promise = sweep(REQ, { ...FAST, signal: controller.signal });
+    const settled = expect(promise).rejects.toBeInstanceOf(QTSCanceledError);
+
+    await vi.advanceTimersByTimeAsync(20);
+    controller.abort();
+    await settled;
+    expect(vi.getTimerCount()).toBe(0);
+    expect(executeSweep).not.toHaveBeenCalled();
+  });
+
+  it('waits and polls the prepare status again on 429', async () => {
+    getPrepareStatus
+      .mockResolvedValueOnce(rateLimited('3'))
+      .mockResolvedValue(ok({ status: 'Completed', size: 10, completed: 10 }));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const promise = sweep(REQ, FAST);
+
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(getPrepareStatus).toHaveBeenCalledTimes(1);
+    expect(executeSweep).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    const handle = await promise;
+    expect(handle.sweepId).toBe('swp-1');
+  });
+
+  it('leaves a 429 on the submission to the caller', async () => {
+    executeSweep.mockResolvedValue(rateLimited('3', { code: 429, message: 'Too many active backtests.' }));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    await expect(sweep(REQ, FAST)).rejects.toMatchObject({ name: 'QTSExecutionError', status: 429 });
+    expect(executeSweep).toHaveBeenCalledTimes(1);
   });
 });

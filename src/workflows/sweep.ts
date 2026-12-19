@@ -13,6 +13,7 @@ import {
   type GetSweepResultData,
   type LateAttachOffset,
   type LateAttachDuration,
+  type PrepareRequest,
   type SweepBaseConfig,
   type SweepHeatmap as ApiSweepHeatmap,
   type SweepHeatmapCell as ApiSweepHeatmapCell,
@@ -29,6 +30,7 @@ import { QTSCanceledError, QTSError, QTSExecutionError } from '../errors';
 import {
   buildStagePolicy,
   normalizeStatus,
+  pollRequest,
   runStage,
   type StagePolicy,
 } from '../internal/polling';
@@ -36,6 +38,7 @@ import {
   compileStrategySource,
   prepareDataset,
   validatePrepareTarget,
+  type PreparedDataset,
 } from '../internal/preparation';
 import { requestFailed } from '../internal/requestError';
 import type { BacktestStage } from './backtest';
@@ -337,6 +340,23 @@ export interface SweepRequest {
   from: string;
   /** Range end (same formats as `from`; must be later than `from`). */
   to: string;
+  /**
+   * Bar width the data is prepared at, such as `'1m'` or `'1h'`; every run of the sweep reads
+   * bars of this width. Omit it to take the platform default: on a managed exchange, the finest
+   * cadence your plan includes; on a dataset you uploaded, the dataset version's own cadence.
+   * The ones a managed exchange offers are `1s`, `5s`, `1m`, `3m`, `5m`, `15m`, `30m`, `1h`,
+   * `2h`, `4h`, `8h`, `12h`, `1d`, `1w` and `1q`; a dataset also takes any exact multiple of its
+   * own cadence, even outside that list.
+   *
+   * A cadence your plan does not include is refused with `402`, as {@link QTSPreparationError}
+   * with `retryable: false`; the platform does not substitute another. A cadence that is finer
+   * than the data, or not an exact multiple of it, is `400`. Read the cadence that was in force
+   * from {@link Sweep.cadence} or from `onProgress`, not from this field.
+   *
+   * It is part of what is prepared, so the same grid over the same range at another cadence is
+   * another sweep.
+   */
+  cadence?: NonNullable<PrepareRequest['cadence']>;
   /** The grid: one {@link ParamAxis} per strategy property to vary. At least one. */
   params: Record<string, ParamAxis>;
   /**
@@ -414,6 +434,12 @@ export interface SweepProgressEvent {
    * about to be scored once per parameter vector.
    */
   coverageRatio?: number;
+  /**
+   * The cadence the data was prepared at, as the platform reported it: the one requested, or
+   * the default it applied. Present only on the final `preparing` event, and the same value as
+   * {@link Sweep.cadence}.
+   */
+  cadence?: string;
   /**
    * The platform's progress record for the sweep. Present only on `executing`
    * events.
@@ -510,6 +536,13 @@ export interface Sweep {
   readonly requestId: string;
   /** The compiled strategy every trial shares. */
   readonly strategyId: string;
+  /**
+   * The cadence every trial read: what the platform reported when it accepted the prepare, which
+   * is the one set on {@link SweepRequest.cadence} or the default it applied when none was set.
+   * This is the effective value; a request that named none gets whatever its plan or dataset
+   * dictates, so read it here rather than assuming.
+   */
+  readonly cadence: string;
   /**
    * What acceptance already answered, before a single trial has run, exactly as
    * the platform sent it.
@@ -702,8 +735,8 @@ const DEFAULT_MAX_POLL_INTERVAL_MS = 15000;
  * One call, not composable stages, and deliberately so: the execute-sweep
  * endpoint is addressed by the id of an already-prepared dataset, so a
  * stage-level API would hand dataset lifecycle to the caller for no gain.
- * Preparing is idempotent — the same instrument and window always resolve to
- * the same job — so preparing on every sweep duplicates no work.
+ * Preparing is idempotent — the same instrument, window and cadence always
+ * resolve to the same job — so preparing on every sweep duplicates no work.
  */
 export async function sweep(req: SweepRequest, opts: SweepOptions = {}): Promise<Sweep> {
   validateRequest(req);
@@ -713,7 +746,7 @@ export async function sweep(req: SweepRequest, opts: SweepOptions = {}): Promise
   const strategyId = await compileStrategySource(req.strategy, opts.signal);
 
   opts.onProgress?.({ stage: 'preparing' });
-  const requestId = await prepareData(req, policy, opts);
+  const { jobId: requestId, cadence } = await prepareData(req, policy, opts);
 
   opts.onProgress?.({ stage: 'executing' });
   const { data, error, response } = await executeSweep({
@@ -727,7 +760,7 @@ export async function sweep(req: SweepRequest, opts: SweepOptions = {}): Promise
   // The handle addresses the sweep with the requestId of the dataset just prepared — the value
   // this workflow already knows — rather than the acceptance echo of it. `data` is stored as the
   // server sent it; nothing is written back onto a generated response model.
-  return createHandle(req, opts, policy, data, requestId, strategyId);
+  return createHandle(req, opts, policy, data, requestId, strategyId, cadence);
 }
 
 /**
@@ -790,7 +823,7 @@ function prepareData(
   req: SweepRequest,
   policy: StagePolicy,
   opts: SweepOptions,
-): Promise<string> {
+): Promise<PreparedDataset> {
   return prepareDataset(
     {
       exchangeId: req.exchangeId,
@@ -800,6 +833,7 @@ function prepareData(
       ...(req.datasetVersionId !== undefined ? { datasetVersionId: req.datasetVersionId } : {}),
       from: req.from,
       to: req.to,
+      ...(req.cadence !== undefined ? { cadence: req.cadence } : {}),
     },
     policy,
     {
@@ -808,11 +842,12 @@ function prepareData(
       onPercent: (percent) => opts.onProgress?.({ stage: 'preparing', percent }),
       // A thinly covered window is about to be scored once per parameter vector, so the
       // coverage ratio is worth at least as much here as on a single backtest.
-      onPrepared: (state) =>
+      onPrepared: (state, cadence) =>
         opts.onProgress?.({
           stage: 'preparing',
           percent: 100,
           coverageRatio: state.coverageRatio,
+          cadence,
         }),
     },
   );
@@ -861,6 +896,7 @@ function createHandle(
   accepted: SweepAccepted,
   requestId: string,
   strategyId: string,
+  cadence: string,
 ): Sweep {
   const sweepId = accepted.sweepId;
   const path = { exchangeId: req.exchangeId, type: req.type ?? 'ticker', requestId, sweepId };
@@ -875,9 +911,13 @@ function createHandle(
       // sweep CANCELLED. The abort listener below asks the platform to stop instead.
       const finalResult = await runStage(
         policy,
-        async ({ signal }) => {
-          const res = await getSweepResult({ path, ...withQuery, signal });
-          if (res.error) throw new QTSExecutionError('Sweep result request failed', res.error, res.response?.status);
+        async (stage) => {
+          const res = await pollRequest(
+            stage,
+            () => getSweepResult({ path, ...withQuery, signal: stage.signal }),
+            (cause, status, retryAfter) =>
+              new QTSExecutionError('Sweep result request failed', cause, status, retryAfter),
+          );
           if (!res.data) throw new QTSExecutionError('Empty sweep result response');
           // Cancellation is acknowledged before in-flight shards have drained. Keep polling
           // until pendingShards reaches zero so the resolved leaderboard is complete.
@@ -958,6 +998,7 @@ function createHandle(
     sweepId,
     requestId,
     strategyId,
+    cadence,
     accepted,
     getEquityCurve,
     equityCurve: getEquityCurve,

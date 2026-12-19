@@ -9,7 +9,7 @@ import {
   type ICancellationContext,
   type IPolicy,
 } from 'cockatiel';
-import { QTSCanceledError, QTSTimeoutError } from '../errors';
+import { QTSCanceledError, QTSTimeoutError, type QTSError } from '../errors';
 
 /**
  * The stable form of a backend job/sweep status, so the rest of the SDK can
@@ -98,6 +98,20 @@ export function buildStagePolicy(
     : retryPolicy;
 }
 
+/**
+ * What a stage's fetch function is given on every attempt: the cancellation signal of the
+ * attempt, and how much of the stage's `timeoutMs` is left.
+ *
+ * @internal
+ */
+export interface StageContext extends ICancellationContext {
+  /**
+   * Milliseconds left before the stage times out, or `undefined` when the stage has no
+   * `timeoutMs`. Negative once the deadline has passed.
+   */
+  remainingMs(): number | undefined;
+}
+
 /** How one call to {@link runStage} is cancelled and reported. @internal */
 export interface StageRun<T> {
   /**
@@ -105,7 +119,7 @@ export interface StageRun<T> {
    * stage the caller's signal must **not** interrupt.
    */
   signal?: AbortSignal;
-  /** Only used to render the timeout message. */
+  /** The stage's deadline, and the figure rendered in the timeout message. */
   timeoutMs?: number;
   /** Called with every attempt's result, terminal or not. */
   onEachAttempt?: (r: T) => void;
@@ -119,13 +133,18 @@ export interface StageRun<T> {
  */
 export async function runStage<T>(
   policy: StagePolicy,
-  fetchFn: (ctx: ICancellationContext) => Promise<T>,
+  fetchFn: (ctx: StageContext) => Promise<T>,
   run: StageRun<T> = {},
 ): Promise<T> {
+  // Same condition `buildStagePolicy` uses to decide whether the stage has a timeout at all.
+  const budgetMs = run.timeoutMs ? run.timeoutMs : undefined;
+  const startedAt = Date.now();
+  const remainingMs = (): number | undefined =>
+    budgetMs === undefined ? undefined : budgetMs - (Date.now() - startedAt);
   try {
     return await policy.execute(async (ctx) => {
       if (run.signal?.aborted) throw new QTSCanceledError('Workflow aborted');
-      const result = await fetchFn(ctx);
+      const result = await fetchFn({ signal: ctx.signal, remainingMs });
       run.onEachAttempt?.(result);
       if (run.signal?.aborted) throw new QTSCanceledError('Workflow aborted');
       return result;
@@ -138,5 +157,116 @@ export async function runStage<T>(
     }
     if (run.signal?.aborted) throw new QTSCanceledError('Workflow aborted', err);
     throw err;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rate limiting while polling
+// ---------------------------------------------------------------------------
+
+/** First wait after a `429` that names no delay. @internal */
+export const RATE_LIMIT_INITIAL_WAIT_MS = 1_000;
+/** Longest wait the SDK picks by itself after a `429`; a server's `Retry-After` is not capped by it. @internal */
+export const RATE_LIMIT_MAX_WAIT_MS = 30_000;
+/** The longest delay a timer takes; a longer one would fire at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/**
+ * The delay a `Retry-After` header asks for, in milliseconds. The header carries either
+ * seconds (whole, as the standard has it; a fraction is read too) or an HTTP date.
+ * `undefined` when it is absent, unreadable, or asks for no wait at all (zero, or a date
+ * already past) — in which case the caller picks its own delay rather than hammering a server
+ * that has just said it is busy.
+ *
+ * @internal
+ */
+export function retryAfterMs(value: string | undefined, now: number = Date.now()): number | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  const ms = /^\d+(?:\.\d+)?$/.test(text) ? Number(text) * 1000 : Date.parse(text) - now;
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
+/**
+ * How long to wait after the `attempt`th consecutive `429` of one poll (0 for the first): the
+ * server's `Retry-After` when it sent a usable one, otherwise 1 s, 2 s, 4 s … up to 30 s.
+ *
+ * @internal
+ */
+export function rateLimitWaitMs(retryAfter: string | undefined, attempt: number): number {
+  const asked = retryAfterMs(retryAfter);
+  if (asked !== undefined) return Math.min(asked, MAX_TIMER_MS);
+  return Math.min(RATE_LIMIT_INITIAL_WAIT_MS * 2 ** Math.min(attempt, 30), RATE_LIMIT_MAX_WAIT_MS);
+}
+
+/** Sleep for `ms`, or reject with a {@link TaskCancelledError} as soon as `signal` aborts. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new TaskCancelledError());
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new TaskCancelledError());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** The part of a generated api-client result that {@link pollRequest} reads. */
+interface ApiResult {
+  error?: unknown;
+  response?: Response;
+}
+
+/**
+ * One poll request. A `429` means the platform (or a proxy in front of it) is busy, not that
+ * the job failed, so it is waited out and the same request is sent again; any other error
+ * response is thrown as `fail` builds it.
+ *
+ * Every poll site goes through here, so they all treat a `429` the same way:
+ *
+ * - The wait is the server's `Retry-After` (seconds or an HTTP date) when it sends one, and
+ *   otherwise 1 s, 2 s, 4 s … up to 30 s, counted over the consecutive `429`s of this call.
+ * - It is cut short by the stage's own signal: the caller's `AbortSignal` for a stage that
+ *   honors it, and always the stage's `timeoutMs`. Both surface through {@link runStage} as
+ *   they do for any other poll.
+ * - A wait that would end past the stage's `timeoutMs` is not started: the `429` is thrown
+ *   with the server's `Retry-After` on it, since sleeping to the deadline would only turn a
+ *   clear answer into a timeout.
+ *
+ * The `429` is recognised by its status alone. A proxy in front of the API can send one with
+ * no `Retry-After` and a body that is not JSON, or no body at all.
+ *
+ * @param stage the context the stage's fetch function was given
+ * @param call sends the request; called again after each `429`
+ * @param fail builds the error to throw for an error response, given its payload, HTTP status
+ *   and `Retry-After` value
+ * @returns the first response that is neither a `429` nor an error
+ *
+ * @internal
+ */
+export async function pollRequest<R extends ApiResult>(
+  stage: StageContext,
+  call: () => Promise<R>,
+  fail: (error: unknown, status: number | undefined, retryAfter: string | undefined) => QTSError,
+): Promise<R> {
+  for (let attempt = 0; ; attempt += 1) {
+    const res = await call();
+    const status = res.response?.status;
+    const retryAfter = res.response?.headers?.get('Retry-After') ?? undefined;
+    if (status !== 429) {
+      if (res.error) throw fail(res.error, status, retryAfter);
+      return res;
+    }
+    const waitMs = rateLimitWaitMs(retryAfter, attempt);
+    const left = stage.remainingMs();
+    if (left !== undefined && waitMs >= left) throw fail(res.error, status, retryAfter);
+    await sleep(waitMs, stage.signal);
   }
 }
