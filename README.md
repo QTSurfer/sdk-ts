@@ -136,6 +136,10 @@ Pass scalar `params` on this request to run with declared strategy-property valu
 result echoes them in `result.params`. See the [backtesting guide](docs/backtesting.md#re-running-with-strategy-properties)
 for constraints and an example.
 
+Pass `attachContext` (a flat map of text to text, such as `{ 'risk.score': '72' }`) to give the
+strategy the data a notice carries live; it reads it in `onAttach` and the result echoes it. It is
+accepted by `sweep()` too. See [notice data](docs/backtesting.md#notice-data-attachcontext).
+
 ## Parameter sweeps
 
 `sweep()` runs the same strategy once per parameter vector over one instrument and one window,
@@ -252,6 +256,25 @@ already completed stay readable, so the SDK keeps polling until the platform rep
 leaderboard. Read `result.status` to tell
 `COMPLETED`, `PARTIAL` and `CANCELLED` apart. Aborting *before* the sweep is accepted rejects the
 `sweep()` call itself — there is no sweep yet, and so no rows to keep.
+
+### Sweeping a collection of datasets
+
+`sweepGroup()` runs one grid over several of your datasets — a `collectionId` (less any
+`excludeDatasetIds`) or a list of `datasetIds` — and ranks every parameter vector across all of them.
+It resolves with a handle once the group is accepted; `group.result` resolves on `COMPLETED`,
+`PARTIAL` and `CANCELLED` alike, and `group.cancel()` or an `AbortSignal` cancels it.
+
+```ts
+const group = await qts.sweepGroup({
+  strategy: source,
+  collectionId: 'dc_3f9a1c2e7b0d4a5f',
+  params: { rsiPeriod: { from: 7, to: 28, step: 1 } },
+});
+const { status, leaderboard } = await group.result;
+```
+
+Read a group by id with `getSweepGroupResult()` and cancel it with `cancelSweepGroup()`. Every
+parameter, default and status is in the [backtesting guide](docs/backtesting.md#sweeping-a-collection-of-datasets).
 
 ## Hourly tickers/klines downloads
 
@@ -547,7 +570,8 @@ src/
     ├── catalog.ts        # exchanges + instruments (HAL envelope unwrapped)
     ├── downloads.ts      # hourly tickers/klines as Lastra/Parquet blobs
     ├── strategies.ts     # validation request + recorded strategy state
-    └── sweep.ts          # compile → prepare → executeSweep + leaderboard handle
+    ├── sweep.ts          # compile → prepare → executeSweep + leaderboard handle
+    └── sweepGroup.ts     # compile → executeSweepGroup + cross-dataset leaderboard handle
 ```
 
 ## Development

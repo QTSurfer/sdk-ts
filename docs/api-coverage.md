@@ -1,9 +1,9 @@
 # API coverage
 
-Measured against OpenAPI **0.128.99**: all 90 REST operation IDs are mapped below. Unless noted,
+Measured against OpenAPI **0.128.101**: all 93 REST operation IDs are mapped below. Unless noted,
 direct methods are available on both `QTSurfer` and `AuthenticatedClient`; the authenticated session
 refreshes its token once on `401`. `authenticate()` is a top-level helper. `Sweep` methods belong to
-the handle returned by `sweep()`, and cancellation is requested with an `AbortSignal`.
+the handle returned by `sweep()`, `SweepGroup` methods to the handle returned by `sweepGroup()`, and cancellation is requested with an `AbortSignal`.
 
 | Operation | SDK surface or decision |
 | --- | --- |
@@ -24,12 +24,15 @@ the handle returned by `sweep()`, and cancellation is requested with an `AbortSi
 | `getStrategyCode` | `getStrategyCode(strategyId)`. |
 | `prepareBacktest` | Internal `ticker` (default) or `kline` preparation in `executeBacktest()` and `sweep()`; managed-exchange requests use the plan's default cadence and dataset requests use the version's own cadence. The transient `PrepareAccepted.cadence` is not returned by high-level workflows; explicit cadence and the accepted response remain generated-client operations. |
 | `getPrepareStatus` | Internal polling in `executeBacktest()` and `sweep()`; the temporary job ID is workflow-owned. |
-| `executeSweep` | `sweep()` submits the sweep and returns its lifecycle handle; incompatible compiled strategies fail with `QTSExecutionError` and status `409`. |
+| `executeSweep` | `sweep()` submits the sweep and returns its lifecycle handle; `attachContext` is sent with it and echoed on `Sweep.accepted` and the result. Incompatible compiled strategies fail with `QTSExecutionError` and status `409`. |
 | `getSweepResult` | `Sweep.result` polls; `Sweep.getResults(view?)` reads robust, natural, or single-offset results. |
 | `cancelSweep` | `AbortSignal` on `SweepOptions`; completed rows remain readable. |
 | `getSweepSensitivity` | `Sweep.getSensitivity(objectiveOrOptions?)`; pass an offset to narrow the calculation. |
 | `getSweepRunEquityCurve` | `Sweep.getEquityCurve(runIx, options?)`. |
-| `executeBacktest` | Internal execution stage of `executeBacktest()`; incompatible compiled strategies fail with `QTSExecutionError` and status `409`. |
+| `executeSweepGroup` | `sweepGroup(request, options?)` compiles the strategy, submits one grid over a collection (`collectionId`, optional `excludeDatasetIds`) or a list (`datasetIds`), and returns a `SweepGroup` handle that polls to a terminal status. Nothing is prepared by the caller; `offsets`, `walkForward` and `attachContext` are not accepted by a group. |
+| `getSweepGroupResult` | `SweepGroup.result` polls to `COMPLETED`, `PARTIAL` or `CANCELLED`; `SweepGroup.getResults({ rank? })` re-reads in another order; `getSweepGroupResult(groupId, { type?, rank? })` reads by id without the handle. |
+| `cancelSweepGroup` | `SweepGroup.cancel()` or an `AbortSignal` on `SweepGroupOptions`; `cancelSweepGroup(groupId, { type? })` cancels by id. The result resolves with the `CANCELLED` snapshot. |
+| `executeBacktest` | Internal execution stage of `executeBacktest()`; `attachContext` is sent with it and echoed on the result. Incompatible compiled strategies fail with `QTSExecutionError` and status `409`. |
 | `cancelBacktest` | `AbortSignal` on `BacktestOptions`. |
 | `getBacktestResult` | Internal polling stage of `executeBacktest()`; the job ID is workflow-owned. |
 | `createDataset` | `createDataset()` opens the first upload session. |

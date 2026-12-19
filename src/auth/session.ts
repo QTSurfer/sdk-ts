@@ -112,6 +112,18 @@ import {
   type SweepOptions,
   type SweepRequest,
 } from '../workflows/sweep';
+import {
+  cancelSweepGroup,
+  getSweepGroupResult,
+  sweepGroup as runSweepGroup,
+  type SweepGroup,
+  type SweepGroupCancellation,
+  type SweepGroupLocator,
+  type SweepGroupOptions,
+  type SweepGroupRequest,
+  type SweepGroupResult,
+  type SweepGroupResultQuery,
+} from '../workflows/sweepGroup';
 import type { DownloadHourArgs } from '../client';
 import { getAccount as readAccount, getAccountUsage as readAccountUsage } from '../account';
 import {
@@ -481,6 +493,29 @@ export class AuthenticatedClient {
     return this.withRefreshOn401(() => runSweep(req, opts));
   }
 
+  /**
+   * Run one parameter grid over several of your datasets and rank every vector across all of
+   * them, resolving once the platform has accepted the group and handing back a
+   * {@link SweepGroup} that keeps polling in the background. See {@link QTSurfer.sweepGroup}.
+   *
+   * As with `sweep()`, a `401` here is **not** auto-retried: the stage errors carry no HTTP
+   * status. The background poll, {@link SweepGroup.getResults} and {@link SweepGroup.cancel} run
+   * after this promise has resolved and sit outside the refresh policy as well.
+   */
+  sweepGroup(req: SweepGroupRequest, opts?: SweepGroupOptions): Promise<SweepGroup> {
+    return this.withRefreshOn401(() => runSweepGroup(req, opts));
+  }
+
+  /** Read a sweep group by its id. Refreshes the token once on `401`. See {@link QTSurfer.getSweepGroupResult}. */
+  getSweepGroupResult(groupId: string, query?: SweepGroupResultQuery): Promise<SweepGroupResult> {
+    return this.withRefreshOn401(() => getSweepGroupResult(groupId, query));
+  }
+
+  /** Request the cancellation of a sweep group by its id. Refreshes the token once on `401`. */
+  cancelSweepGroup(groupId: string, locator?: SweepGroupLocator): Promise<SweepGroupCancellation> {
+    return this.withRefreshOn401(() => cancelSweepGroup(groupId, locator));
+  }
+
   /** Download one hour of raw tickers. Refreshes the token once on `401` before retrying. */
   downloadTickers(args: DownloadHourArgs): Promise<Blob> {
     return this.withRefreshOn401(() => downloadTickers(args));
@@ -688,7 +723,7 @@ export class AuthenticatedClient {
  * If `apikey` is omitted, the SDK reads `QTSURFER_APIKEY` from the
  * environment. The returned {@link AuthenticatedClient} caches the JWT,
  * refreshes it on 401, and exposes the same surface as `QTSurfer`
- * (`executeBacktest`, `sweep`, `downloadTickers`, `downloadKlines`, `getExchanges`,
+ * (`executeBacktest`, `sweep`, `sweepGroup`, `downloadTickers`, `downloadKlines`, `getExchanges`,
  * `getInstruments`, `compileStrategy`, `validateStrategy`, `getStrategy`,
  * `getStrategies`, `deleteStrategy`, `getStrategyCode`).
  *

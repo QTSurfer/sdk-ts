@@ -41,6 +41,11 @@ export type {
   SweepBaseConfig,
   SweepOffsetAttach,
   SweepOffsetRow,
+  AttachContext,
+  RunInfo,
+  RunInfoEconomy,
+  PaperRunInfo,
+  LivePaperEffective,
 } from '@qtsurfer/api-client';
 export {
   DEFAULT_LIVE_URL,
@@ -165,6 +170,25 @@ export type {
   WalkForwardFold,
   WalkForwardResult,
 } from './workflows/sweep';
+export type {
+  SweepGroup,
+  SweepGroupAccepted,
+  SweepGroupCancellation,
+  SweepGroupCell,
+  SweepGroupDataset,
+  SweepGroupFailure,
+  SweepGroupLocator,
+  SweepGroupOptions,
+  SweepGroupProgress,
+  SweepGroupProgressEvent,
+  SweepGroupRank,
+  SweepGroupRequest,
+  SweepGroupResult,
+  SweepGroupResultQuery,
+  SweepGroupResultView,
+  SweepGroupState,
+  SweepGroupVector,
+} from './workflows/sweepGroup';
 export type { DownloadFormat, DownloadResult } from './workflows/downloads';
 export type {
   CreateDatasetRequest,

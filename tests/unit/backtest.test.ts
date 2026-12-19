@@ -146,6 +146,38 @@ describe('backtest workflow', () => {
     expect(result.params).toEqual({ period: 9 });
   });
 
+  it('sends attachContext with the execution and nothing when it is unset', async () => {
+    compileStrategy.mockResolvedValue(ok({ strategyId: 'strategy-abc' }));
+    prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '1m' }));
+    getPrepareStatus.mockResolvedValue(ok({ status: 'Completed', size: 1, completed: 1 }));
+    executeBacktest.mockResolvedValue(ok({ jobId: 'exec-1' }));
+    getBacktestResult.mockResolvedValue(
+      ok({
+        state: { status: 'Completed', size: 1, completed: 1 },
+        results: {
+          strategyId: 'strategy-abc',
+          instrument: 'BTC/USDT',
+          attachContext: { 'risk.score': '72' },
+        },
+      }),
+    );
+
+    const { backtest } = await import('../../src/workflows/backtest');
+    const result = await backtest(
+      { ...REQ, attachContext: { 'risk.score': '72', 'risk.source': 'provider-a' } },
+      { pollIntervalMs: 1 },
+    );
+
+    expect(executeBacktest.mock.calls[0][0].body.attachContext).toEqual({
+      'risk.score': '72',
+      'risk.source': 'provider-a',
+    });
+    expect(result.attachContext).toEqual({ 'risk.score': '72' });
+
+    await backtest(REQ, { pollIntervalMs: 1 });
+    expect(executeBacktest.mock.calls[1][0].body).not.toHaveProperty('attachContext');
+  });
+
   it('compiles in a single request, with no status polling', async () => {
     compileStrategy.mockResolvedValue(ok({ strategyId: 'strategy-sync' }));
     prepareBacktest.mockResolvedValue(ok({ jobId: 'prep-1', cadence: '1m' }));

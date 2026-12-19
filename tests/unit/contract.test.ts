@@ -15,7 +15,11 @@ import {
   type InstrumentDetail,
   type KeyScopes,
   type PoolDetail,
+  type RunInfo,
   type StartLiveRequest,
+  type SweepGroupCell,
+  type SweepGroupResult,
+  type SweepGroupVector,
 } from '../../src/index';
 
 const baseUrl = 'https://example.test/v1';
@@ -36,6 +40,64 @@ describe('OpenAPI contract through the generated transport', () => {
   it('exposes optional API key expiry on token and account types', () => {
     expectTypeOf<AuthTokenResponse['key_exp']>().toEqualTypeOf<number | undefined>();
     expectTypeOf<Account['apiKeyExpiresAt']>().toEqualTypeOf<string | null | undefined>();
+  });
+
+  it('types the sweep group fields that can be absent as optional and the entered rule as required', () => {
+    expectTypeOf<SweepGroupVector['winRate']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<SweepGroupVector['profitRatio']>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<SweepGroupCell['entered']>().toEqualTypeOf<boolean>();
+    expectTypeOf<SweepGroupResult['runInfo']>().toEqualTypeOf<RunInfo | undefined>();
+    expectTypeOf<RunInfo['engineVersions']>().toEqualTypeOf<string[]>();
+  });
+
+  it('submits a sweep group over a collection, reads it in another order and cancels it', async () => {
+    const dataset = {
+      datasetId: 'ds_1', versionId: 'dsv_1', name: 'BTC 1m', instrument: 'BTC/USDT',
+      from: '2026-03-01T00:00:00Z', to: '2026-03-07T00:00:00Z', requestId: 'req-1', sweepId: 'swp-1',
+    };
+    const accepted = {
+      groupId: 'grp_1', queued: true, datasets: [dataset, { ...dataset, datasetId: 'ds_2', sweepId: 'swp-2' }],
+      gridSize: 22, totalRuns: 44, seed: 7,
+    };
+    const finished = {
+      groupId: 'grp_1', status: 'COMPLETED', rank: 'winRate', datasets: accepted.datasets,
+      progress: { datasetsDone: 2, datasets: 2, runsDone: 44, runs: 44 },
+      leaderboardSize: 0, truncated: false, leaderboard: [],
+    };
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ strategyId: 'strategy-1' }))
+      .mockResolvedValueOnce(json(accepted, 202))
+      .mockResolvedValueOnce(json(finished))
+      .mockResolvedValueOnce(json({ ...finished, rank: 'total' }))
+      .mockResolvedValueOnce(json({ status: 'cancelling', groupId: 'grp_1' }));
+    const qts = new QTSurfer({ baseUrl, token: 'jwt', fetch: transport });
+
+    const group = await qts.sweepGroup({
+      strategy: 'class S {}', collectionId: 'dc_1', excludeDatasetIds: ['ds_9'],
+      params: { rsiPeriod: { from: 7, to: 28, step: 1 } }, seed: 7,
+    }, { pollIntervalMs: 1 });
+    expect((await group.result).status).toBe('COMPLETED');
+    expect((await group.getResults({ rank: 'total' })).rank).toBe('total');
+    await expect(group.cancel()).resolves.toEqual({ status: 'cancelling', groupId: 'grp_1' });
+
+    const requests = transport.mock.calls.map(([request]) => {
+      if (!(request instanceof Request)) throw new Error('Expected a Request');
+      return request;
+    });
+    const [, submit, poll, reread, cancel] = requests;
+    expect(submit.method).toBe('POST');
+    expect(submit.url).toBe(`${baseUrl}/backtest/user/ticker/executeSweepGroup`);
+    expect(await submit.json()).toEqual({
+      strategyId: 'strategy-1',
+      sweep: { params: { rsiPeriod: { from: 7, to: 28, step: 1 } }, seed: 7 },
+      collectionId: 'dc_1',
+      excludeDatasetIds: ['ds_9'],
+    });
+    expect(poll.method).toBe('GET');
+    expect(poll.url).toBe(`${baseUrl}/backtest/user/ticker/executeSweepGroup/grp_1`);
+    expect(reread.url).toBe(`${baseUrl}/backtest/user/ticker/executeSweepGroup/grp_1?rank=total`);
+    expect(cancel.method).toBe('DELETE');
+    expect(cancel.url).toBe(`${baseUrl}/backtest/user/ticker/executeSweepGroup/grp_1`);
   });
 
   it('accepts an empty scope map when the deployment permits token issuance', async () => {

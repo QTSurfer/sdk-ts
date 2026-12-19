@@ -69,7 +69,21 @@ export interface BacktestRequest {
   offset?: LateAttachOffset;
   /** Additional delay before attaching, default `0s`. */
   attachDelay?: LateAttachDuration;
-  /** When true, the worker uploads emitted signals to object storage. */
+  /**
+   * Text the strategy reads in `onAttach`, as it reads a notice's `data` in a live run: a flat
+   * map of text to text, answered by `getData`, `hasData`, `getDataCount` and `getDataKey`
+   * (`$context` in QTScript). Without it they answer `""`, `false` and `0`. It is part of the
+   * job: the same request with another `attachContext` is another execution, and a request
+   * without it keeps the id it had. `{}` is the same as leaving it out.
+   *
+   * Up to 32 entries; each key is lower case, starts with a letter and is made of letters,
+   * digits and `_`, with parts separated by `.` (`risk.score`), up to 64 characters; each value
+   * is a string of 1 to 256 characters with no control characters, so a number is sent as text
+   * (`'72'`). A map outside those limits is rejected by the platform with `400`. The accepted
+   * map is echoed as `attachContext` on the result.
+   */
+  attachContext?: Record<string, string>;
+  /** When true, the platform stores the signals the strategy emits, for download after the run. */
   storeSignals?: boolean;
   /** Optional server-side transform for the returned equity curve. */
   equityCurve?: EquityCurveOptions;
@@ -190,6 +204,7 @@ async function executeStrategy(
       strategyId,
       ...(req.offset !== undefined ? { offset: req.offset } : {}),
       ...(req.attachDelay !== undefined ? { attachDelay: req.attachDelay } : {}),
+      ...(req.attachContext !== undefined ? { attachContext: req.attachContext } : {}),
       ...(req.storeSignals !== undefined ? { storeSignals: req.storeSignals } : {}),
       ...(req.equityCurve !== undefined ? { equityCurve: req.equityCurve } : {}),
       ...(req.baseConfig !== undefined ? { baseConfig: req.baseConfig } : {}),

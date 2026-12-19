@@ -162,6 +162,32 @@ describe('sweep workflow', () => {
     expect(call.body.walkForward).toBeUndefined();
   });
 
+  it('sends attachContext with the sweep, echoes it, and sends nothing when it is unset', async () => {
+    executeSweep.mockResolvedValue(
+      ok({
+        sweepId: 'swp-1',
+        requestId: 'prep-1',
+        totalRuns: 44,
+        shards: 4,
+        seed: 487221,
+        queued: true,
+        attachContext: { 'risk.score': '72' },
+      }),
+    );
+    getSweepResult.mockResolvedValue(ok({ ...completed(), attachContext: { 'risk.score': '72' } }));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const handle = await sweep({ ...REQ, attachContext: { 'risk.score': '72' } }, FAST);
+    const result = await handle.result;
+
+    expect(executeSweep.mock.calls[0][0].body.attachContext).toEqual({ 'risk.score': '72' });
+    expect(handle.accepted.attachContext).toEqual({ 'risk.score': '72' });
+    expect(result.attachContext).toEqual({ 'risk.score': '72' });
+
+    await (await sweep(REQ, FAST)).result;
+    expect(executeSweep.mock.calls[1][0].body).not.toHaveProperty('attachContext');
+  });
+
   it('prepares the dataset before submitting and reports its coverage', async () => {
     getSweepResult.mockResolvedValue(ok(completed()));
 

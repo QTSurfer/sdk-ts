@@ -1,5 +1,15 @@
 # @qtsurfer/sdk
 
+## 0.33.0
+
+### Minor Changes
+
+- Rank one parameter grid across several of your datasets with `sweepGroup()`: name a collection (`collectionId`, optionally with `excludeDatasetIds`) or a list of `datasetIds`, and read each vector by how many datasets it traded in, in how many it gained, and how its gains add up. It resolves with a `SweepGroup` handle; `group.result` resolves on `COMPLETED`, `PARTIAL` and `CANCELLED`, `group.getResults({ rank })` re-reads the leaderboard in another order, and `group.cancel()` or an `AbortSignal` cancels it. With only a group's id, use `getSweepGroupResult(groupId, { type?, rank? })` and `cancelSweepGroup(groupId, { type? })`.
+
+  Give a strategy the data a notice carries live by passing `attachContext` to `executeBacktest()` or `sweep()`; the strategy reads it in `onAttach`, and the accepted map is echoed on the result.
+
+  Results now type the `runInfo` block that says what produced them (`RunInfo`, `PaperRunInfo`), and each paper account reports what it trades on in `effective`. Adopts `@qtsurfer/api-client` 0.36.0 (OpenAPI 0.128.101).
+
 ## 0.32.0
 
 ### Minor Changes

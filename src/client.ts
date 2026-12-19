@@ -107,6 +107,18 @@ import {
   type SweepRequest,
 } from './workflows/sweep';
 import {
+  cancelSweepGroup,
+  getSweepGroupResult,
+  sweepGroup as runSweepGroup,
+  type SweepGroup,
+  type SweepGroupCancellation,
+  type SweepGroupLocator,
+  type SweepGroupOptions,
+  type SweepGroupRequest,
+  type SweepGroupResult,
+  type SweepGroupResultQuery,
+} from './workflows/sweepGroup';
+import {
   LiveConnection,
   attachLiveSource,
   getLiveAttachmentSignals,
@@ -200,7 +212,7 @@ export interface DownloadHourArgs {
 
 /**
  * Thin, stateless wrapper over `@qtsurfer/api-client` that exposes the SDK's
- * workflow methods (`backtest`, `sweep`, `downloadTickers`, `downloadKlines`), the platform catalog
+ * workflow methods (`backtest`, `sweep`, `sweepGroup`, `downloadTickers`, `downloadKlines`), the platform catalog
  * (`getExchanges`, `getInstruments`) and the strategy surface (`compileStrategy`,
  * `validateStrategy`, `getStrategy`, `getStrategies`, `deleteStrategy`, `getStrategyCode`). Constructing an
  * instance reconfigures the underlying api-client singleton, so avoid
@@ -460,6 +472,58 @@ export class QTSurfer {
    */
   sweep(req: SweepRequest, opts?: SweepOptions): Promise<Sweep> {
     return runSweep(req, opts);
+  }
+
+  /**
+   * Run one parameter grid over several of your datasets and rank every vector across all of
+   * them: compile → executeSweepGroup, resolving once the platform has accepted the group and
+   * handing back a {@link SweepGroup} that keeps polling in the background.
+   *
+   * Name the datasets with `collectionId` (and `excludeDatasetIds` to leave some out) or with
+   * `datasetIds`. There is no prepare stage and no window: the platform prepares every dataset
+   * itself, over the whole span of its current version.
+   *
+   * The returned promise rejects with {@link QTSStrategyCompileError} if compilation fails,
+   * {@link QTSExecutionError} if the platform rejects the group — a dataset that cannot be
+   * run, a group of fewer than two datasets, a grid over the limits, an `offset` that falls
+   * outside a dataset's data, or a plan or concurrency limit — or {@link QTSCanceledError} if
+   * the caller's signal fires before the group is accepted. A plain {@link QTSError} means the
+   * request itself is malformed (naming both or neither of `collectionId`/`datasetIds`,
+   * `excludeDatasetIds` without a collection, fewer than two `datasetIds`, or an empty or
+   * non-advancing grid) and never reached the network.
+   *
+   * ```ts
+   * const group = await qts.sweepGroup({
+   *   strategy: source,
+   *   collectionId: 'dc_3f9a1c2e7b0d4a5f',
+   *   params: { rsiPeriod: { from: 7, to: 28, step: 1 } },
+   * });
+   * const { status, leaderboard } = await group.result;
+   * ```
+   */
+  sweepGroup(req: SweepGroupRequest, opts?: SweepGroupOptions): Promise<SweepGroup> {
+    return runSweepGroup(req, opts);
+  }
+
+  /**
+   * Read a sweep group by its id, for a caller that no longer holds its handle. Pass the
+   * `type` the group was submitted with (default `'ticker'`) and, optionally, the `rank` order
+   * of the leaderboard. A running group answers with the datasets finished so far.
+   *
+   * @throws QTSError on any non-2xx response, with the HTTP status on `status`.
+   */
+  getSweepGroupResult(groupId: string, query?: SweepGroupResultQuery): Promise<SweepGroupResult> {
+    return getSweepGroupResult(groupId, query);
+  }
+
+  /**
+   * Request the cancellation of a sweep group by its id, for a caller that no longer holds its
+   * handle. Pass the `type` the group was submitted with (default `'ticker'`).
+   *
+   * @throws QTSError on any non-2xx response, with the HTTP status on `status`.
+   */
+  cancelSweepGroup(groupId: string, locator?: SweepGroupLocator): Promise<SweepGroupCancellation> {
+    return cancelSweepGroup(groupId, locator);
   }
 
   /**

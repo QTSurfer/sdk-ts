@@ -373,6 +373,20 @@ export interface SweepRequest {
   offsets?: LateAttachOffset[];
   /** Additional delay applied at each attachment, default `0s`. */
   attachDelay?: LateAttachDuration;
+  /**
+   * Text the strategy of every run reads in `onAttach`, as it reads a notice's `data` in a live
+   * run: a flat map of text to text. One map for the whole sweep, so every parameter vector,
+   * every offset and every walk-forward fold reads the same one. It is part of what the sweep
+   * is: the same grid with another `attachContext` is another sweep, and a sweep without it
+   * keeps the `sweepId` it had. `{}` is the same as leaving it out.
+   *
+   * Up to 32 entries; each key is lower case, starts with a letter and is made of letters,
+   * digits and `_`, with parts separated by `.` (`risk.score`), up to 64 characters; each value
+   * is a string of 1 to 256 characters with no control characters, so a number is sent as text
+   * (`'72'`). A map outside those limits is rejected by the platform with `400` and nothing is
+   * created. The accepted map is echoed on {@link Sweep.accepted} and on the result.
+   */
+  attachContext?: Record<string, string>;
   /** Which trial curves to retain and how their points are transformed. */
   equityCurve?: EquityCurveRequest;
 }
@@ -733,20 +747,7 @@ function validateRequest(req: SweepRequest): void {
     }
   }
 
-  const names = Object.keys(req.params ?? {});
-  if (names.length === 0) {
-    throw new QTSError('sweep: params must hold at least one axis');
-  }
-  for (const name of names) {
-    const axis = req.params[name];
-    if ('values' in axis) {
-      if (axis.values.length === 0) {
-        throw new QTSError(`sweep: axis "${name}" must hold at least one value`);
-      }
-    } else if (!(axis.step > 0)) {
-      throw new QTSError(`sweep: axis "${name}" needs step > 0, got ${axis.step}`);
-    }
-  }
+  validateGrid('sweep', req.params);
 
   const wf = req.walkForward;
   if (!wf) return;
@@ -757,6 +758,31 @@ function validateRequest(req: SweepRequest): void {
     throw new QTSError(
       `sweep: walkForward.inSamplePct must be within 10..90, got ${wf.inSamplePct}`,
     );
+  }
+}
+
+/**
+ * Reject a grid the platform would only reject over the network: no axis at all, an empty
+ * list, or a range that cannot advance. Shared with the sweep-group workflow, which takes the
+ * same grid.
+ *
+ * @param label name of the caller, used to prefix the error message (e.g. `'sweep'`)
+ * @internal
+ */
+export function validateGrid(label: string, params: Record<string, ParamAxis> | undefined): void {
+  const names = Object.keys(params ?? {});
+  if (names.length === 0) {
+    throw new QTSError(`${label}: params must hold at least one axis`);
+  }
+  for (const name of names) {
+    const axis = params![name];
+    if ('values' in axis) {
+      if (axis.values.length === 0) {
+        throw new QTSError(`${label}: axis "${name}" must hold at least one value`);
+      }
+    } else if (!(axis.step > 0)) {
+      throw new QTSError(`${label}: axis "${name}" needs step > 0, got ${axis.step}`);
+    }
   }
 }
 
@@ -792,18 +818,31 @@ function prepareData(
   );
 }
 
-function buildSweepBody(req: SweepRequest, strategyId: string): ExecuteSweepRequest {
+/**
+ * The grid, sampler, seed and objective of a request, in the shape the API takes them. Shared
+ * with the sweep-group workflow, which submits the same specification.
+ *
+ * @internal
+ */
+export function buildSweepSpec(
+  req: Pick<SweepRequest, 'params' | 'sampler' | 'samples' | 'seed' | 'objective'>,
+): SweepSpecRequest {
   const spec: SweepSpecRequest = { params: req.params };
   if (req.sampler !== undefined) spec.sampler = req.sampler;
   if (req.samples !== undefined) spec.samples = req.samples;
   if (req.seed !== undefined) spec.seed = req.seed;
   if (req.objective !== undefined) spec.objective = req.objective;
-  const body: ExecuteSweepRequest = { strategyId, sweep: spec };
+  return spec;
+}
+
+function buildSweepBody(req: SweepRequest, strategyId: string): ExecuteSweepRequest {
+  const body: ExecuteSweepRequest = { strategyId, sweep: buildSweepSpec(req) };
   if (req.equityCurve !== undefined) body.equityCurve = req.equityCurve;
   if (req.baseConfig !== undefined) body.baseConfig = req.baseConfig;
   if (req.offset !== undefined) body.offset = req.offset;
   if (req.offsets !== undefined) body.offsets = req.offsets;
   if (req.attachDelay !== undefined) body.attachDelay = req.attachDelay;
+  if (req.attachContext !== undefined) body.attachContext = req.attachContext;
   if (req.walkForward) {
     body.walkForward = {
       folds: req.walkForward.folds,
