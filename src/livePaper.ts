@@ -59,7 +59,7 @@ function readSnapshot<Data>(
   const { data, error, response } = result;
   const etag = response?.headers.get('ETag') ?? undefined;
   if (response?.status === 304) return { notModified: true, etag };
-  if (error) throw requestFailed(`get ${resource} call`, error, response?.status);
+  if (error) throw requestFailed(`get ${resource} call`, error, response);
   if (!data) throw new QTSError(`Empty ${resource} response`);
   return { notModified: false, etag, data };
 }

@@ -409,7 +409,7 @@ export async function sweepGroup(
   }).catch((err: unknown) => {
     throw canceledIfAborted(err, opts.signal);
   });
-  if (error) throw new QTSExecutionError('Sweep group submission failed', error, response?.status);
+  if (error) throw new QTSExecutionError('Sweep group submission failed', error, response?.status, response?.headers?.get('Retry-After') ?? undefined);
   if (!data?.groupId) throw new QTSExecutionError('Missing groupId in executeSweepGroup response');
 
   // `data` is stored as the server sent it; nothing is written back onto a generated model.
@@ -428,7 +428,7 @@ export async function getSweepGroupResult(
 ): Promise<SweepGroupResult> {
   const path = { type: query.type ?? 'ticker', groupId };
   const res = await apiGetSweepGroupResult({ path, ...rankQuery(query) });
-  if (res.error) throw requestFailed('sweep group result call', res.error, res.response?.status);
+  if (res.error) throw requestFailed('sweep group result call', res.error, res.response);
   if (!res.data) throw new QTSError('Empty sweep group result response');
   return res.data;
 }
@@ -444,7 +444,7 @@ export async function cancelSweepGroup(
   locator: SweepGroupLocator = {},
 ): Promise<SweepGroupCancellation> {
   const res = await apiCancelSweepGroup({ path: { type: locator.type ?? 'ticker', groupId } });
-  if (res.error) throw requestFailed('cancel sweep group call', res.error, res.response?.status);
+  if (res.error) throw requestFailed('cancel sweep group call', res.error, res.response);
   if (!res.data) throw new QTSError('Empty cancel sweep group response');
   return res.data;
 }
@@ -560,14 +560,14 @@ function createHandle(
 
   const getResults = async (view: SweepGroupResultView = {}): Promise<SweepGroupResult> => {
     const res = await apiGetSweepGroupResult({ path, ...rankQuery(view) });
-    if (res.error) throw requestFailed('sweep group result call', res.error, res.response?.status);
+    if (res.error) throw requestFailed('sweep group result call', res.error, res.response);
     if (!res.data) throw new QTSError('Empty sweep group result response');
     return res.data;
   };
 
   const cancel = async (): Promise<SweepGroupCancellation> => {
     const res = await apiCancelSweepGroup({ path });
-    if (res.error) throw requestFailed('cancel sweep group call', res.error, res.response?.status);
+    if (res.error) throw requestFailed('cancel sweep group call', res.error, res.response);
     if (!res.data) throw new QTSError('Empty cancel sweep group response');
     if (state === 'executing') state = 'canceled';
     return res.data;

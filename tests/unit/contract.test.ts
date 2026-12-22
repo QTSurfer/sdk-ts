@@ -37,6 +37,74 @@ function json(body: unknown, status = 200, headers?: HeadersInit): Response {
 }
 
 describe('OpenAPI contract through the generated transport', () => {
+  it('reads and revalidates the public plan catalogue without sending the SDK token', async () => {
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ plans: [{ tier: 'free' }] }, 200, {
+        ETag: '"plans-1"', 'Cache-Control': 'public, max-age=60',
+      }))
+      .mockResolvedValueOnce(new Response(null, { status: 304, headers: { ETag: '"plans-1"' } }));
+    const qts = new QTSurfer({ baseUrl, token: 'private-test-token', fetch: transport });
+
+    await expect(qts.getPlansConditional()).resolves.toMatchObject({
+      notModified: false, plans: [{ tier: 'free' }], etag: '"plans-1"', cacheControl: 'public, max-age=60',
+    });
+    await expect(qts.getPlansConditional('"plans-1"')).resolves.toMatchObject({
+      notModified: true, etag: '"plans-1"',
+    });
+    for (const [request] of transport.mock.calls) {
+      expect(request).toBeInstanceOf(Request);
+      if (!(request instanceof Request)) throw new Error('Expected a Request');
+      expect(request.url).toBe(`${baseUrl}/plans`);
+      expect(request.headers.has('Authorization')).toBe(false);
+    }
+    const [conditional] = transport.mock.calls[1];
+    if (!(conditional instanceof Request)) throw new Error('Expected a Request');
+    expect(conditional.headers.get('If-None-Match')).toBe('"plans-1"');
+  });
+
+  it('validates sweep options and numeric context without submitting a sweep', async () => {
+    const validated = {
+      totalRuns: 2, gridSize: 1, shards: 1, offsets: ['1m', '1d'],
+      outOfRange: [{ offset: '1d', reason: 'Beyond the end of the data' }],
+    };
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ strategyId: 'strategy-1' }))
+      .mockResolvedValueOnce(json({ jobId: 'prep-1', cadence: '1m' }, 202))
+      .mockResolvedValueOnce(json({ status: 'Completed', size: 1, completed: 1 }))
+      .mockResolvedValueOnce(json(validated));
+    const qts = new QTSurfer({ baseUrl, token: 'jwt', fetch: transport });
+
+    await expect(qts.validateSweep({
+      strategy: 'class S {}', exchangeId: 'binance', instrument: 'BTC/USDT',
+      from: '2026-01-01T00:00:00Z', to: '2026-01-01T01:00:00Z',
+      params: { enabled: { values: [true] } }, offsets: ['1m', '1d'],
+      attachContext: { riskScore: 72, enabled: true },
+    })).resolves.toEqual(validated);
+    expect(transport).toHaveBeenCalledTimes(4);
+    const [validation] = transport.mock.calls[3];
+    if (!(validation instanceof Request)) throw new Error('Expected a Request');
+    expect(validation.url).toBe(`${baseUrl}/backtest/binance/ticker/executeSweep/prep-1/validate`);
+    expect(validation.method).toBe('POST');
+    expect(await validation.json()).toMatchObject({
+      strategyId: 'strategy-1', offsets: ['1m', '1d'], attachContext: { riskScore: 72, enabled: true },
+    });
+  });
+
+  it('reads an existing terminal sweep status and preserves gateway Retry-After', async () => {
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ status: 'PARTIAL', sweepId: 'sweep-1' }))
+      .mockResolvedValueOnce(new Response('slow down', { status: 429, headers: { 'Retry-After': '12' } }))
+      .mockResolvedValueOnce(json({ reason: 'VALUE_OUT_OF_RANGE', field: 'scope.limit' }, 400));
+    const qts = new QTSurfer({ baseUrl, token: 'jwt', fetch: transport });
+    const path = { exchangeId: 'binance', type: 'ticker', requestId: 'prep-1', sweepId: 'sweep-1' } as const;
+
+    await expect(qts.cancelSweep(path)).resolves.toEqual({ status: 'PARTIAL', sweepId: 'sweep-1' });
+    await expect(qts.getPlans()).rejects.toMatchObject({ status: 429, retryAfter: '12' });
+    await expect(qts.cancelSweep(path)).rejects.toMatchObject({
+      status: 400, reason: 'VALUE_OUT_OF_RANGE', field: 'scope.limit',
+    });
+  });
+
   it('exposes optional API key expiry on token and account types', () => {
     expectTypeOf<AuthTokenResponse['key_exp']>().toEqualTypeOf<number | undefined>();
     expectTypeOf<Account['apiKeyExpiresAt']>().toEqualTypeOf<string | null | undefined>();

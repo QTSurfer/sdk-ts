@@ -58,3 +58,25 @@ above the quota.
 Datasets, registered strategies, and retained execution signals share one storage pool. Check usage
 before enabling relay for a high-volume live run; use `relay: false` when no consumer needs live
 signals or retained history. See [live.md](live.md) for the relay and signal-history lifecycle.
+
+
+## Compare public plan limits
+
+Call `getPlans()` with a `QTSurfer` instance or an authenticated session to obtain every plan,
+smallest first. This endpoint does not require credentials. Use the conditional read to
+reuse the server's one-minute cache:
+
+```ts
+import { QTSurfer } from '@qtsurfer/sdk';
+
+const qts = new QTSurfer({ baseUrl: 'https://api.qtsurfer.net/v1' });
+const catalogue = await qts.getPlansConditional();
+if (!catalogue.notModified) {
+  console.log(catalogue.plans);
+  const refreshed = await qts.getPlansConditional(catalogue.etag);
+  if (!refreshed.notModified) console.log(refreshed.plans);
+}
+```
+
+Plan and account limits use the same units. Live limits include `maxLiveRuns`, `maxDetachedRuns`,
+`sandboxMinMinutes`, `maxDexPools`, and `liveInstrumentWildcard` when returned by the service.

@@ -58,14 +58,14 @@ export interface DatasetListOptions {
 /** List owned datasets, optionally filtered by collection and deletion status. */
 export async function listDatasets(options?: DatasetListOptions): Promise<Dataset[]> {
   const { data, error, response } = await apiListDatasets({ query: options });
-  if (error) throw requestFailed('datasets call', error, response?.status);
+  if (error) throw requestFailed('datasets call', error, response);
   if (!data) throw new QTSError('Empty datasets response');
   return data.datasets;
 }
 
 export async function createDataset(request: CreateDatasetRequest): Promise<DatasetUpload> {
   const { data, error, response } = await apiCreateDataset({ body: request });
-  if (error) throw requestFailed('create dataset call', error, response?.status);
+  if (error) throw requestFailed('create dataset call', error, response);
   if (!data) throw new QTSError('Empty create dataset response');
   return data;
 }
@@ -73,7 +73,7 @@ export async function createDataset(request: CreateDatasetRequest): Promise<Data
 /** Start an external-history import and return its dataset and import identifiers. */
 export async function importDataset(request: DatasetImportRequest): Promise<DatasetImport> {
   const { data, error, response } = await apiImportDataset({ body: request });
-  if (error) throw requestFailed('import dataset call', error, response?.status, response?.headers?.get('Retry-After') ?? undefined);
+  if (error) throw requestFailed('import dataset call', error, response);
   if (!data) throw new QTSError('Empty import dataset response');
   return data;
 }
@@ -81,7 +81,7 @@ export async function importDataset(request: DatasetImportRequest): Promise<Data
 /** Read one external-history import's fetch and ingestion state. */
 export async function getDatasetImport(datasetId: string, importId: string): Promise<DatasetImportState> {
   const { data, error, response } = await apiGetDatasetImport({ path: { datasetId, importId } });
-  if (error) throw requestFailed('dataset import call', error, response?.status);
+  if (error) throw requestFailed('dataset import call', error, response);
   if (!data) throw new QTSError('Empty dataset import response');
   return data;
 }
@@ -89,27 +89,27 @@ export async function getDatasetImport(datasetId: string, importId: string): Pro
 /** Open the dataset's current upload session, or a new one after finalization. */
 export async function openDatasetUpload(datasetId: string): Promise<DatasetUploadSession> {
   const { data, error, response } = await apiOpenDatasetUpload({ path: { datasetId } });
-  if (error) throw requestFailed('open dataset upload call', error, response?.status);
+  if (error) throw requestFailed('open dataset upload call', error, response);
   if (!data) throw new QTSError('Empty open dataset upload response');
   return data;
 }
 
 export async function getDataset(datasetId: string): Promise<DatasetDetail> {
   const { data, error, response } = await apiGetDataset({ path: { datasetId } });
-  if (error) throw requestFailed('dataset call', error, response?.status);
+  if (error) throw requestFailed('dataset call', error, response);
   if (!data) throw new QTSError('Empty dataset response');
   return data;
 }
 
 export async function deleteDataset(datasetId: string): Promise<void> {
   const { error, response } = await apiDeleteDataset({ path: { datasetId } });
-  if (error) throw requestFailed('delete dataset call', error, response?.status);
+  if (error) throw requestFailed('delete dataset call', error, response);
 }
 
 /** Move a dataset to a collection, or pass `null` to move it back to the root. */
 export async function moveDataset(datasetId: string, collectionId: string | null): Promise<DatasetDetail> {
   const { data, error, response } = await apiMoveDataset({ path: { datasetId }, body: { collectionId } });
-  if (error) throw requestFailed('move dataset call', error, response?.status);
+  if (error) throw requestFailed('move dataset call', error, response);
   if (!data) throw new QTSError('Empty move dataset response');
   return data;
 }
@@ -117,7 +117,7 @@ export async function moveDataset(datasetId: string, collectionId: string | null
 /** List owned collections with their dataset counts. */
 export async function getCollections(): Promise<Collection[]> {
   const { data, error, response } = await apiListCollections();
-  if (error) throw requestFailed('list collections call', error, response?.status);
+  if (error) throw requestFailed('list collections call', error, response);
   if (!data) throw new QTSError('Empty collections response');
   return data.collections;
 }
@@ -125,7 +125,7 @@ export async function getCollections(): Promise<Collection[]> {
 /** Read a collection and its dataset counts. */
 export async function getCollection(collectionId: string): Promise<Collection> {
   const { data, error, response } = await apiGetCollection({ path: { collectionId } });
-  if (error) throw requestFailed('get collection call', error, response?.status);
+  if (error) throw requestFailed('get collection call', error, response);
   if (!data) throw new QTSError('Empty collection response');
   return data;
 }
@@ -133,7 +133,7 @@ export async function getCollection(collectionId: string): Promise<Collection> {
 /** Create a collection. Its name must be unique among your collections. */
 export async function createCollection(request: CollectionCreateRequest): Promise<Collection> {
   const { data, error, response } = await apiCreateCollection({ body: request });
-  if (error) throw requestFailed('create collection call', error, response?.status);
+  if (error) throw requestFailed('create collection call', error, response);
   if (!data) throw new QTSError('Empty create collection response');
   return data;
 }
@@ -141,7 +141,7 @@ export async function createCollection(request: CollectionCreateRequest): Promis
 /** Rename a collection or change its description. Pass a null description to remove it. */
 export async function updateCollection(collectionId: string, request: CollectionUpdateRequest): Promise<Collection> {
   const { data, error, response } = await apiUpdateCollection({ path: { collectionId }, body: request });
-  if (error) throw requestFailed('update collection call', error, response?.status);
+  if (error) throw requestFailed('update collection call', error, response);
   if (!data) throw new QTSError('Empty update collection response');
   return data;
 }
@@ -149,7 +149,7 @@ export async function updateCollection(collectionId: string, request: Collection
 /** Delete a collection and return its datasets to the root. */
 export async function deleteCollection(collectionId: string): Promise<CollectionDeleted> {
   const { data, error, response } = await apiDeleteCollection({ path: { collectionId } });
-  if (error) throw requestFailed('delete collection call', error, response?.status);
+  if (error) throw requestFailed('delete collection call', error, response);
   if (!data) throw new QTSError('Empty delete collection response');
   return data;
 }
@@ -179,7 +179,7 @@ export async function finalizeDatasetUpload(
   const { data, error, response } = await apiFinalizeDatasetUpload({
     path: { datasetId, uploadId },
   });
-  if (error) throw requestFailed('finalize dataset upload call', error, response?.status);
+  if (error) throw requestFailed('finalize dataset upload call', error, response);
   if (!data?.jobId) throw new QTSError('Missing jobId in finalize dataset upload response');
   return data;
 }
@@ -189,7 +189,7 @@ export async function getDatasetUpload(
   uploadId: string,
 ): Promise<DatasetUploadState> {
   const { data, error, response } = await apiGetDatasetUpload({ path: { datasetId, uploadId } });
-  if (error) throw requestFailed('dataset upload call', error, response?.status);
+  if (error) throw requestFailed('dataset upload call', error, response);
   if (!data) throw new QTSError('Empty dataset upload response');
   return data;
 }

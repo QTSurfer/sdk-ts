@@ -98,3 +98,15 @@ Custom `TokenStore` implementations should persist the complete token, including
 On loading a token saved by an older SDK with `scopes: []`, the session replaces that legacy list
 with `{}` and saves the migrated token. The JWT is reused; a valid nonempty map is kept intact.
 See [account limits and usage](account.md) for the other account fields.
+
+
+## Rate limits and field errors
+
+The SDK retains the raw `Retry-After` on `QTSError.retryAfter` when the service sends it,
+including on an address-gateway `429`. A `429` without it gives no server wait hint.
+Polling reads back off and respect their timeout. For a single request, retry only when the
+operation documents that it is safe to repeat. The [API authentication guide](https://www.qtsurfer.com/docs/developers/api/auth)
+describes the rate-limit headers and distinctions.
+
+When the service returns `400` for one field, `QTSError.field` identifies its path, such as
+`walkForward.folds`. Use `reason` to distinguish a missing field, a range error, or a refused value.

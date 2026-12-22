@@ -37,9 +37,10 @@ export async function compileStrategySource(
         'Strategy was not compiled, too many compilations in flight; retry later',
         error,
         response?.status,
+        response?.headers?.get('Retry-After') ?? undefined,
       );
     }
-    throw new QTSStrategyCompileError('Strategy compilation failed', error, response?.status);
+    throw new QTSStrategyCompileError('Strategy compilation failed', error, response?.status, response?.headers?.get('Retry-After') ?? undefined);
   }
   if (!data?.strategyId) {
     throw new QTSStrategyCompileError('Compile response missing strategyId');
@@ -155,7 +156,7 @@ export async function prepareDataset(
     },
     ...(run.signal ? { signal: run.signal } : {}),
   });
-  if (error) throw new QTSPreparationError('Prepare submission failed', error, response?.status);
+  if (error) throw new QTSPreparationError('Prepare submission failed', error, response?.status, response?.headers?.get('Retry-After') ?? undefined);
   if (!data?.jobId) throw new QTSPreparationError('Missing jobId in prepare response');
 
   const prepareJobId = data.jobId;

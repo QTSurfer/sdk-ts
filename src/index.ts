@@ -5,7 +5,8 @@
  * symbol's own doc comment for behavior and retry semantics.
  */
 export { QTSurfer, type QTSurferOptions, type DownloadHourArgs } from './client';
-export { getAccount, getAccountUsage } from './account';
+export { getAccount, getAccountUsage, getPlans, getPlansConditional, type PlansSnapshot } from './account';
+export { validateSweep, cancelSweep, type SweepLocator, type SweepCancellation } from './workflows/sweep';
 export type { Account, AccountUsage, AuthTokenResponse, AuthTokenError, AuthTokenRejected, InsufficientScopeError, KeyScopes, ErrorNextCall, ResponseError, PlanRequiredError, SandboxMinutes } from '@qtsurfer/api-client';
 export type {
   CexImportInstrumentUsage,
@@ -42,6 +43,11 @@ export type {
   SweepOffsetAttach,
   SweepOffsetRow,
   AttachContext,
+  AttachContextText,
+  NoticeDataValue,
+  Plan,
+  SweepValidation,
+  LiveRunFeed,
   RunInfo,
   RunInfoEconomy,
   PaperRunInfo,

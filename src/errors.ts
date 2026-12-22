@@ -16,6 +16,8 @@ export class QTSError extends Error {
   readonly status?: number;
   /** Stable server cause. Treat an unknown value like an absent reason. */
   readonly reason?: string;
+  /** Path of the rejected request field, when a 400 identifies one. */
+  readonly field?: string;
   /** Suggested recovery request; caller-specific fields such as a name may be absent. */
   readonly next?: ErrorNextCall;
   /** Machine-readable server error code, when the response has one. */
@@ -38,6 +40,7 @@ export class QTSError extends Error {
     if (status !== undefined) this.status = status;
     if (cause && typeof cause === 'object') {
       if ('reason' in cause && typeof cause.reason === 'string') this.reason = cause.reason;
+      if ('field' in cause && typeof cause.field === 'string') this.field = cause.field;
       if ('next' in cause && isNextCall(cause.next)) this.next = cause.next;
       if ('code' in cause && typeof cause.code === 'string') this.code = cause.code;
       if ('required' in cause && typeof cause.required === 'string') this.required = cause.required;
@@ -54,8 +57,8 @@ export class QTSError extends Error {
  * not compile, so retrying with the same input fails again.
  */
 export class QTSStrategyCompileError extends QTSError {
-  constructor(message: string, cause?: unknown, status?: number) {
-    super(message, cause, status);
+  constructor(message: string, cause?: unknown, status?: number, retryAfter?: string) {
+    super(message, cause, status, retryAfter);
     this.name = 'QTSStrategyCompileError';
   }
 }
@@ -153,8 +156,8 @@ function isNextCall(value: unknown): value is ErrorNextCall {
  * `key_exp` is available on the successful token response.
  */
 export class QTSAuthError extends QTSError {
-  constructor(message: string, cause?: unknown, status?: number) {
-    super(message, cause, status);
+  constructor(message: string, cause?: unknown, status?: number, retryAfter?: string) {
+    super(message, cause, status, retryAfter);
     this.name = 'QTSAuthError';
   }
 }

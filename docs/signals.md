@@ -28,3 +28,8 @@ console.log(run.attachments?.map(({ attachmentId, state }) => ({ attachmentId, s
 ```
 
 A delivery attaches a source. [Live signal history](live.md) reads events emitted by the strategy.
+
+
+Notice `data` accepts strings, numbers, and booleans. The service stores and returns the
+values as text. Keys preserve their case, and the same map cannot contain keys that differ
+only in case. A strategy reads the text using the same keys it received.

@@ -208,7 +208,7 @@ report refused orders when the venue emulator rejects them.
 ## Notice data: `attachContext`
 
 Live, a notice can carry `data` that the strategy reads in `onAttach`. A backtest or a sweep has no
-notice, so it takes the same text from its request. `attachContext` is a flat map of text to text,
+notice, so it takes the same text from its request. `attachContext` is a flat map of strings, numbers, or booleans,
 and the strategy reads it through `getData`, `hasData`, `getDataCount` and `getDataKey` (`$context`
 in QTScript). Without it those answer `""`, `false` and `0`; the other fields of the strategy's
 context are unchanged. It is accepted by `executeBacktest()` and `sweep()`.
@@ -217,28 +217,28 @@ context are unchanged. It is accepted by `executeBacktest()` and `sweep()`.
 // A strategy that skips a source whose `risk.score` is above its threshold.
 const gated = await qts.executeBacktest({
   strategy: source, exchangeId: 'binance', instrument: 'BTC/USDT', from, to,
-  attachContext: { 'risk.score': '72' },
+  attachContext: { 'risk.score': 72 },
 });
-console.log(gated.attachContext); // { 'risk.score': '72' }, as sent
+console.log(gated.attachContext); // { 'risk.score': '72' }
 
 const handle = await qts.sweep({
   strategy: source, exchangeId: 'binance', instrument: 'BTC/USDT', from, to,
   params: { maxRisk: { from: 40, to: 90, step: 10 } },
-  attachContext: { 'risk.score': '72' },
+  attachContext: { 'risk.score': 72 },
 });
 console.log(handle.accepted.attachContext); // also on `await handle.result`
 ```
 
-- Up to 32 entries. A key is lower case, starts with a letter and is made of letters, digits and `_`,
-  with parts separated by `.` (`risk.score`), up to 64 characters. A value is a string of 1 to 256
-  characters with no control characters, so a number is sent as text (`'72'`) and the strategy parses
-  it. Anything else is rejected by the platform with `400` and nothing is created; the SDK sends the
-  map as given.
+- Up to 32 entries. A key is case-sensitive, starts with a letter, and contains letters, digits
+  and `_`, with parts separated by `.` (`risk.score`), up to 64 characters. A string value has 1 to
+  256 characters without control characters. The strategy and the result read each value as text
+  (`72` as `'72'`, `true` as `'true'`). Invalid values or keys that differ only in case produce
+  a `400`.
 - It is part of the job or the sweep: the same request with another `attachContext` is another
   execution, and a request without one keeps the id it had. `{}` is the same as leaving it out.
 - A sweep gives the same map to every run, at every one of its `offsets`, and in every walk-forward
   fold. It cannot be a sweep axis: to compare two values, submit two sweeps.
-- The result echoes the map as sent, and has none when the request carried none.
+- The result echoes the normalized text map, and has none when the request carried none.
 - A [sweep group](#sweeping-a-collection-of-datasets) does not take it.
 
 ## Run info
@@ -249,6 +249,9 @@ execution the run traded on; `{ kind: 'classic' }` when the request named none),
 `buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock`, every default filled in), `firstDataAt` (epoch
 milliseconds; backtests only) and `configHash`. It is the same block on the result of
 `executeBacktest()`, on every view of a sweep's result, and on the result of a sweep group.
+
+The optional `economy.currency` names the instrument quote currency used for funding. A sweep
+group includes it when every dataset uses the same currency.
 
 A field that does not apply is left out and none is ever `null`. `configHash` fingerprints the values
 the run used, not the text of the request: leaving out a setting that has a default and sending that
@@ -420,3 +423,37 @@ A caller holding only the id uses `qts.cancelSweepGroup(groupId, { type })`.
   ([Rate limits while polling](#rate-limits-while-polling)).
 - The same submit again answers with the same `groupId` and `accepted.queued === false` and creates
   nothing. After an engine upgrade the same submit is a new group.
+
+
+## Validate or cancel a sweep
+
+Use the same request you would pass to `sweep()`. `validateSweep()` compiles the strategy and
+prepares the requested data if needed. The validation itself queues no sweep runs.
+
+```ts
+const checked = await qts.validateSweep(request);
+console.log(checked.totalRuns, checked.gridSize, checked.shards);
+for (const { offset, reason } of checked.outOfRange) {
+  console.error(offset, reason);
+}
+```
+
+Offset problems are listed together in `outOfRange`. Other invalid fields return HTTP `400`,
+with `QTSError.field` and `reason` when the service identifies a specific field. A successful
+check does not reserve capacity. Sweep progress reports the breakdown in `completed`, `failed`,
+and `cancelled` when present. Group progress reports `runsCompleted`, `runsFailed`, and `runsCancelled`.
+
+```ts
+const status = await qts.cancelSweep({
+  exchangeId: request.exchangeId,
+  type: request.type ?? 'ticker',
+  requestId: handle.requestId,
+  sweepId: handle.sweepId,
+});
+console.log(status.status);
+```
+
+A running sweep may answer `cancelling`. Cancelling a finished sweep returns its existing
+terminal status. Wait for `progress.pendingShards` to reach zero if you need all completed
+rows. An expired or inaccessible sweep returns `404`. Sweeps do not retain trial signals,
+even with `storeSignals` set. Backtests have no deposits or withdrawals after initial funding.

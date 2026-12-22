@@ -1,5 +1,13 @@
 # @qtsurfer/sdk
 
+## 0.35.0
+
+### Minor Changes
+
+- Adopt OpenAPI 0.128.104. Compare public limits with `getPlans` or revalidate a cached catalogue with `getPlansConditional`. Check sweep size and offsets with `validateSweep` before queuing runs. Use `cancelSweep` to read the server's cancellation or existing terminal status.
+
+  Send numeric and boolean attachment context values and read their normalized text. Inspect field-specific HTTP 400 errors, gateway retry hints, live feed state, and final sweep run counts.
+
 ## 0.34.0
 
 ### Minor Changes

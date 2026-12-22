@@ -431,3 +431,11 @@ attached source. `getLiveAttachmentSignals(runId, attachmentId)` reads the file
 locations, count, and upload state. Recorded files count towards storage
 limits. Once you finish with them, `deleteLiveAttachmentSignals(runId, attachmentId)`
 removes them.
+
+
+## Live run feeds and paper fills
+
+The owned run detail and the strategy's current live run can carry `feed` with its input state,
+subscription capacity, and a warning when a waiting run has no feed. The field can be absent on
+older responses. For new paper runs that explicitly select a pool-pricing emulator, the default
+`landing` is `nextClose`. Read the run's effective settings to see what it uses.

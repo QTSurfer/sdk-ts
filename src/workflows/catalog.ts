@@ -60,7 +60,7 @@ function isPoolCatalog(data: Catalog): data is PoolListResponse {
  */
 export async function listExchanges(): Promise<Exchange[]> {
   const { data, error, response } = await apiListExchanges();
-  if (error) throw requestFailed('exchanges call', error, response?.status);
+  if (error) throw requestFailed('exchanges call', error, response);
   if (!data) throw new QTSError('Empty exchanges response');
   return data;
 }
@@ -111,7 +111,7 @@ async function getCatalog(exchangeId: string, segment?: string): Promise<Catalog
   const { data, error, response } = segment
     ? await apiListSegmentInstruments({ path: { exchangeId, segment } })
     : await apiListInstruments({ path: { exchangeId } });
-  if (error) throw requestFailed('instruments call', error, response?.status);
+  if (error) throw requestFailed('instruments call', error, response);
   if (!data) throw new QTSError('Empty instruments response');
   return data;
 }
@@ -122,7 +122,7 @@ export type ExchangeListingsQuery = NonNullable<ListExchangeListingsData['query'
 /** Read the exchange's listing events after the delay applied to the caller's plan. */
 export async function getExchangeListings(exchangeId: string, query?: ExchangeListingsQuery): Promise<ExchangeListingPage> {
   const { data, error, response } = await apiListExchangeListings({ path: { exchangeId }, query });
-  if (error) throw requestFailed('exchange listings call', error, response?.status);
+  if (error) throw requestFailed('exchange listings call', error, response);
   if (!data) throw new QTSError('Empty exchange listings response');
   return data;
 }

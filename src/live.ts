@@ -129,7 +129,7 @@ export interface LiveSignalHistoryOptions {
 /** Start the compiled strategy's single live run. */
 export async function startLive(strategyId: string, request: StartLiveRequest): Promise<LiveRunWithStream> {
   const { data, error, response } = await apiStartLive({ path: { strategyId }, body: request });
-  if (error) throw requestFailed('start live call', error, response?.status);
+  if (error) throw requestFailed('start live call', error, response);
   if (!data) throw new QTSError('Empty start-live response');
   return data;
 }
@@ -145,7 +145,7 @@ export async function attachLiveSource(
   request: AttachLiveSourceRequest,
 ): Promise<LiveAttachmentAccepted> {
   const { data, error, response } = await apiAttachLiveSource({ path: { runId }, body: request });
-  if (error) throw requestFailed('attach live source call', error, response?.status);
+  if (error) throw requestFailed('attach live source call', error, response);
   if (!data) throw new QTSError('Empty attach-live-source response');
   return data;
 }
@@ -160,7 +160,7 @@ export async function detachLiveSource(
   attachmentId: string,
 ): Promise<LiveAttachmentAccepted> {
   const { data, error, response } = await apiDetachLiveSource({ path: { runId, attachmentId } });
-  if (error) throw requestFailed('detach live source call', error, response?.status);
+  if (error) throw requestFailed('detach live source call', error, response);
   if (!data) throw new QTSError('Empty detach-live-source response');
   return data;
 }
@@ -168,7 +168,7 @@ export async function detachLiveSource(
 /** Read an attachment's recording status and the download URLs for its Lastra files. */
 export async function getLiveAttachmentSignals(runId: string, attachmentId: string): Promise<LiveAttachmentSignals> {
   const { data, error, response } = await apiGetLiveAttachmentSignals({ path: { runId, attachmentId } });
-  if (error) throw requestFailed('get live attachment signals call', error, response?.status);
+  if (error) throw requestFailed('get live attachment signals call', error, response);
   if (!data) throw new QTSError('Empty attachment signals response');
   return data;
 }
@@ -176,13 +176,13 @@ export async function getLiveAttachmentSignals(runId: string, attachmentId: stri
 /** Delete the recorded signal files of an attachment. */
 export async function deleteLiveAttachmentSignals(runId: string, attachmentId: string): Promise<void> {
   const { error, response } = await apiDeleteLiveAttachmentSignals({ path: { runId, attachmentId } });
-  if (error) throw requestFailed('delete live attachment signals call', error, response?.status);
+  if (error) throw requestFailed('delete live attachment signals call', error, response);
 }
 
 /** Read a strategy's current live run. */
 export async function getLive(strategyId: string): Promise<LiveRunWithStream> {
   const { data, error, response } = await apiGetLive({ path: { strategyId } });
-  if (error) throw requestFailed('get live call', error, response?.status);
+  if (error) throw requestFailed('get live call', error, response);
   if (!data) throw new QTSError('Empty get-live response');
   return data;
 }
@@ -190,7 +190,7 @@ export async function getLive(strategyId: string): Promise<LiveRunWithStream> {
 /** Read one of your live runs by its id, including its last-change time and latest counters. */
 export async function getLiveRun(runId: string): Promise<LiveRunDetail> {
   const { data, error, response } = await apiGetLiveRun({ path: { runId } });
-  if (error) throw requestFailed('get live run call', error, response?.status);
+  if (error) throw requestFailed('get live run call', error, response);
   if (!data) throw new QTSError('Empty get-live-run response');
   return data;
 }
@@ -207,7 +207,7 @@ export async function getLiveRunConditional(
   });
   const etag = response?.headers.get('ETag') ?? undefined;
   if (response?.status === 304) return { notModified: true, etag };
-  if (error) throw requestFailed('get live run call', error, response?.status);
+  if (error) throw requestFailed('get live run call', error, response);
   if (!data) throw new QTSError('Empty get-live-run response');
   return { notModified: false, etag, run: data };
 }
@@ -215,7 +215,7 @@ export async function getLiveRunConditional(
 /** Read the run's deliveries across its signal subscriptions. */
 export async function listLiveRunDeliveries(runId: string, query?: LiveRunDeliveriesQuery): Promise<SignalDeliveryPage> {
   const { data, error, response } = await apiListLiveRunDeliveries({ path: { runId }, query });
-  if (error) throw requestFailed('list live run deliveries call', error, response?.status);
+  if (error) throw requestFailed('list live run deliveries call', error, response);
   if (!data) throw new QTSError('Empty live run deliveries response');
   return data;
 }
@@ -223,7 +223,7 @@ export async function listLiveRunDeliveries(runId: string, query?: LiveRunDelive
 /** Read the run's current and past instruments, current instruments first. */
 export async function listLiveRunInstruments(runId: string, query?: LiveRunInstrumentsQuery): Promise<LiveInstrumentPage> {
   const { data, error, response } = await apiListLiveRunInstruments({ path: { runId }, query });
-  if (error) throw requestFailed('list live run instruments call', error, response?.status);
+  if (error) throw requestFailed('list live run instruments call', error, response);
   if (!data) throw new QTSError('Empty live run instruments response');
   return data;
 }
@@ -231,7 +231,7 @@ export async function listLiveRunInstruments(runId: string, query?: LiveRunInstr
 /** Read closed paper trades, newest first. */
 export async function listLiveRunTrades(runId: string, query?: LiveRunTradesQuery): Promise<LiveTradePage> {
   const { data, error, response } = await apiListLiveRunTrades({ path: { runId }, query });
-  if (error) throw requestFailed('list live run trades call', error, response?.status);
+  if (error) throw requestFailed('list live run trades call', error, response);
   if (!data) throw new QTSError('Empty live run trades response');
   return data;
 }
@@ -239,7 +239,7 @@ export async function listLiveRunTrades(runId: string, query?: LiveRunTradesQuer
 /** List live runs owned by the authenticated account. */
 export async function listLive(query?: { cursor?: string; limit?: number }): Promise<LiveListResponse> {
   const { data, error, response } = await apiListLive({ query });
-  if (error) throw requestFailed('list live call', error, response?.status);
+  if (error) throw requestFailed('list live call', error, response);
   if (!data) throw new QTSError('Empty live-list response');
   return data;
 }
@@ -247,7 +247,7 @@ export async function listLive(query?: { cursor?: string; limit?: number }): Pro
 /** Stop a strategy's active live run. */
 export async function stopLive(strategyId: string): Promise<LiveRun> {
   const { data, error, response } = await apiStopLive({ path: { strategyId } });
-  if (error) throw requestFailed('stop live call', error, response?.status);
+  if (error) throw requestFailed('stop live call', error, response);
   if (!data) throw new QTSError('Empty stop-live response');
   return data;
 }
@@ -255,7 +255,7 @@ export async function stopLive(strategyId: string): Promise<LiveRun> {
 /** List publicly visible live runs. */
 export async function listPublicLive(query?: { cursor?: string; limit?: number }): Promise<PublicLiveListResponse> {
   const { data, error, response } = await apiListPublicLive({ query });
-  if (error) throw requestFailed('list public live call', error, response?.status);
+  if (error) throw requestFailed('list public live call', error, response);
   if (!data) throw new QTSError('Empty public-live response');
   return data;
 }
@@ -263,7 +263,7 @@ export async function listPublicLive(query?: { cursor?: string; limit?: number }
 /** Change mutable run metadata such as visibility. */
 export async function updateLive(runId: string, request: UpdateLiveRequest): Promise<LiveRunCompact> {
   const { data, error, response } = await apiUpdateLive({ path: { runId }, body: request });
-  if (error) throw requestFailed('update live call', error, response?.status);
+  if (error) throw requestFailed('update live call', error, response);
   if (!data) throw new QTSError('Empty update-live response');
   return data;
 }
@@ -271,7 +271,7 @@ export async function updateLive(runId: string, request: UpdateLiveRequest): Pro
 /** Rotate a running run's stream URL and retire the previous URL. */
 export async function rotateLiveStream(runId: string): Promise<LiveStreamUrl> {
   const { data, error, response } = await apiRotateLiveStream({ path: { runId } });
-  if (error) throw requestFailed('rotate live stream call', error, response?.status);
+  if (error) throw requestFailed('rotate live stream call', error, response);
   if (!data) throw new QTSError('Empty rotate-live-stream response');
   return data;
 }
@@ -279,7 +279,7 @@ export async function rotateLiveStream(runId: string): Promise<LiveStreamUrl> {
 /** Revoke a run's stream URL permanently; this does not stop the run. */
 export async function revokeLiveStream(runId: string): Promise<LiveStreamRevoked> {
   const { data, error, response } = await apiRevokeLiveStream({ path: { runId } });
-  if (error) throw requestFailed('revoke live stream call', error, response?.status);
+  if (error) throw requestFailed('revoke live stream call', error, response);
   if (!data) throw new QTSError('Empty revoke-live-stream response');
   return data;
 }
@@ -290,7 +290,7 @@ export async function updateLiveParams(
   request: UpdateLiveParamsRequest,
 ): Promise<LiveParamsUpdateResult> {
   const { data, error, response } = await apiUpdateLiveParams({ path: { runId }, body: request });
-  if (error) throw requestFailed('update live parameters call', error, response?.status);
+  if (error) throw requestFailed('update live parameters call', error, response);
   if (!data) throw new QTSError('Empty update-live-parameters response');
   return data;
 }
@@ -306,7 +306,7 @@ export async function sendLiveCommand(
   request: LiveCommandRequest,
 ): Promise<LiveCommandResult> {
   const { data, error, response } = await apiSendLiveCommand({ path: { runId }, body: request });
-  if (error) throw requestFailed('send live command call', error, response?.status);
+  if (error) throw requestFailed('send live command call', error, response);
   if (!data) throw new QTSError('Empty send-live-command response');
   return data;
 }
@@ -330,7 +330,7 @@ export async function getLiveSignals(
   if (response?.status === 410) {
     throw new LiveSignalCursorExpiredError('Live signal cursor expired; restart without a cursor.', error, response.status);
   }
-  if (error) throw requestFailed('get live signals call', error, response?.status);
+  if (error) throw requestFailed('get live signals call', error, response);
   if (!data) throw new QTSError('Empty live-signals response');
   return data;
 }
@@ -456,7 +456,7 @@ export class LiveConnection {
 
 async function mintToken(): Promise<string> {
   const { data, error, response } = await mintLiveConnectionToken();
-  if (error) throw requestFailed('live connection-token call', error, response?.status);
+  if (error) throw requestFailed('live connection-token call', error, response);
   if (!data) throw new QTSError('Empty live connection-token response');
   return data.token;
 }

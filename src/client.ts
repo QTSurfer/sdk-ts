@@ -102,6 +102,10 @@ import {
 } from './workflows/strategies';
 import {
   sweep as runSweep,
+  validateSweep as runValidateSweep,
+  cancelSweep,
+  type SweepLocator,
+  type SweepCancellation,
   type Sweep,
   type SweepOptions,
   type SweepRequest,
@@ -154,8 +158,8 @@ import {
   type LiveRunTradesQuery,
   type LiveSignalsQuery,
 } from './live';
-import { getAccount, getAccountUsage } from './account';
-import type { Account, AccountUsage } from '@qtsurfer/api-client';
+import { getAccount, getAccountUsage, getPlans, getPlansConditional, type PlansSnapshot } from './account';
+import type { Account, AccountUsage, Plan, SweepValidation } from '@qtsurfer/api-client';
 import type {
   LiveParamsUpdateResult,
   LiveCommandResult,
@@ -234,6 +238,16 @@ export class QTSurfer {
         : {}),
       ...(options.fetch ? { fetch: this.fetchImpl } : {}),
     });
+  }
+
+  /** Read every public plan from smallest to largest. */
+  getPlans(): Promise<Plan[]> {
+    return getPlans();
+  }
+
+  /** Revalidate a cached public plan catalogue with its ETag. */
+  getPlansConditional(ifNoneMatch?: string): Promise<PlansSnapshot> {
+    return getPlansConditional(ifNoneMatch);
   }
 
   /** Read account tier, limits, and resource/action scopes (currently reported, not enforced). */
@@ -472,6 +486,16 @@ export class QTSurfer {
    */
   sweep(req: SweepRequest, opts?: SweepOptions): Promise<Sweep> {
     return runSweep(req, opts);
+  }
+
+  /** Check a sweep request and its offsets without queuing runs. */
+  validateSweep(req: SweepRequest, opts?: SweepOptions): Promise<SweepValidation> {
+    return runValidateSweep(req, opts);
+  }
+
+  /** Request cancellation of a running sweep, or read its existing terminal status. */
+  cancelSweep(locator: SweepLocator): Promise<SweepCancellation> {
+    return cancelSweep(locator);
   }
 
   /**

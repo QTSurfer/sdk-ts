@@ -39,7 +39,7 @@ import {
   type AuthTokenResponse,
   withNetworkFailoverFetch,
 } from '@qtsurfer/api-client';
-import { QTSAuthError } from '../errors';
+import { QTSAuthError, QTSError } from '../errors';
 import {
   backtest as runBacktest,
   type BacktestOptions,
@@ -108,6 +108,10 @@ import {
 } from '../workflows/strategies';
 import {
   sweep as runSweep,
+  validateSweep as runValidateSweep,
+  cancelSweep,
+  type SweepLocator,
+  type SweepCancellation,
   type Sweep,
   type SweepOptions,
   type SweepRequest,
@@ -125,7 +129,12 @@ import {
   type SweepGroupResultQuery,
 } from '../workflows/sweepGroup';
 import type { DownloadHourArgs } from '../client';
-import { getAccount as readAccount, getAccountUsage as readAccountUsage } from '../account';
+import {
+  getAccount as readAccount,
+  getAccountUsage as readAccountUsage,
+  readPlans,
+  type PlansSnapshot,
+} from '../account';
 import {
   LiveConnection,
   attachLiveSource,
@@ -165,6 +174,8 @@ import {
 import type {
   Account,
   AccountUsage,
+  Plan,
+  SweepValidation,
   AttachLiveSourceRequest,
   LiveListResponse,
   LivePaper,
@@ -248,6 +259,7 @@ export class AuthenticatedClient {
           `authenticate() failed: HTTP ${response?.status ?? 'unknown'}${message}`,
           error,
           response?.status,
+          response?.headers?.get('Retry-After') ?? undefined,
         );
       }
       this.cached = data;
@@ -308,6 +320,18 @@ export class AuthenticatedClient {
       headers: { Authorization: `Bearer ${token.access_token}` },
       fetch: this.fetchImpl,
     });
+  }
+
+  /** Read every public plan from smallest to largest without minting a token. */
+  async getPlans(): Promise<Plan[]> {
+    const snapshot = await this.getPlansConditional();
+    if (snapshot.notModified) throw new QTSError('Unexpected 304 for an unconditional plan read');
+    return snapshot.plans;
+  }
+
+  /** Revalidate a cached public plan catalogue without minting a token. */
+  getPlansConditional(ifNoneMatch?: string): Promise<PlansSnapshot> {
+    return readPlans(ifNoneMatch, { baseUrl: this.baseUrl, fetch: this.fetchImpl });
   }
 
   getAccount(): Promise<Account> { return this.withRefreshOn401(() => readAccount()); }
@@ -447,7 +471,7 @@ export class AuthenticatedClient {
   connectLive(runId: string, options: LiveConnectionOptions | LiveRunWatchOptions): Promise<LiveConnection> {
     return this.withRefreshOn401(() => LiveConnection.connect(runId, options, () => this.withRefreshOn401(async () => {
       const { data, error, response } = await mintLiveConnectionToken();
-      if (error || !data) throw new QTSAuthError(`Live token request failed: HTTP ${response?.status ?? 'unknown'}`, error);
+      if (error || !data) throw new QTSAuthError(`Live token request failed: HTTP ${response?.status ?? 'unknown'}`, error, response?.status, response?.headers?.get('Retry-After') ?? undefined);
       return data.token;
     })));
   }
@@ -491,6 +515,16 @@ export class AuthenticatedClient {
    */
   sweep(req: SweepRequest, opts?: SweepOptions): Promise<Sweep> {
     return this.withRefreshOn401(() => runSweep(req, opts));
+  }
+
+  /** Check a sweep request and its offsets without queuing runs. */
+  validateSweep(req: SweepRequest, opts?: SweepOptions): Promise<SweepValidation> {
+    return this.withRefreshOn401(() => runValidateSweep(req, opts));
+  }
+
+  /** Request cancellation of a running sweep, or read its existing terminal status. */
+  cancelSweep(locator: SweepLocator): Promise<SweepCancellation> {
+    return this.withRefreshOn401(() => cancelSweep(locator));
   }
 
   /**

@@ -63,7 +63,7 @@ export interface CompiledStrategy {
 /** Compile and register strategy source without starting a backtest or sweep. */
 export async function compileStrategy(source: string): Promise<CompiledStrategy> {
   const { data, error, response } = await apiCompileStrategy({ body: source });
-  if (error) throw requestFailed('strategy compilation request', error, response?.status);
+  if (error) throw requestFailed('strategy compilation request', error, response);
   if (!data?.strategyId) throw new QTSError('Compile response missing strategyId');
   return data;
 }
@@ -116,7 +116,7 @@ export type StrategyValidation =
  */
 export async function validateStrategy(strategyId: string): Promise<StrategyValidation> {
   const { data, error, response } = await apiValidateStrategy({ path: { strategyId } });
-  if (error) throw requestFailed('strategy validation request', error, response?.status);
+  if (error) throw requestFailed('strategy validation request', error, response);
   // The two outcomes are distinguishable only by status: a `200` body is a
   // full StrategyState whose `validation` may itself be `'pending'`, so the
   // payload cannot be used to tell "queued just now" from "already queued".
@@ -149,7 +149,7 @@ export async function validateStrategy(strategyId: string): Promise<StrategyVali
  */
 export async function getStrategy(strategyId: string): Promise<StrategyState> {
   const { data, error, response } = await apiGetStrategy({ path: { strategyId } });
-  if (error) throw requestFailed('strategy lookup', error, response?.status);
+  if (error) throw requestFailed('strategy lookup', error, response);
   if (!data) throw new QTSError('Empty strategy response');
   return data;
 }
@@ -182,7 +182,7 @@ export type StrategySummary = ApiStrategySummary;
  */
 export async function listStrategies(options?: { includeDeleted?: boolean }): Promise<StrategySummary[]> {
   const { data, error, response } = await apiListStrategies({ query: options });
-  if (error) throw requestFailed('strategies list', error, response?.status);
+  if (error) throw requestFailed('strategies list', error, response);
   if (!data) throw new QTSError('Empty strategies response');
   return data.strategies;
 }
@@ -214,7 +214,7 @@ export async function listStrategies(options?: { includeDeleted?: boolean }): Pr
  */
 export async function deleteStrategy(strategyId: string): Promise<void> {
   const { error, response } = await apiDeleteStrategy({ path: { strategyId } });
-  if (error) throw requestFailed('strategy delete', error, response?.status);
+  if (error) throw requestFailed('strategy delete', error, response);
 }
 
 /**
@@ -235,7 +235,7 @@ export async function deleteStrategy(strategyId: string): Promise<void> {
  */
 export async function getStrategyCode(strategyId: string): Promise<string> {
   const { data, error, response } = await apiGetStrategyCode({ path: { strategyId } });
-  if (error) throw requestFailed('strategy code lookup', error, response?.status);
+  if (error) throw requestFailed('strategy code lookup', error, response);
   if (!data) throw new QTSError('Empty strategy code response');
   return data.code;
 }

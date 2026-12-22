@@ -1,6 +1,6 @@
 # API coverage
 
-Measured against OpenAPI **0.128.101**: all 93 REST operation IDs are mapped below. Unless noted,
+Measured against OpenAPI **0.128.104**: all 95 REST operation IDs are mapped below. Unless noted,
 direct methods are available on both `QTSurfer` and `AuthenticatedClient`; the authenticated session
 refreshes its token once on `401`. `authenticate()` is a top-level helper. `Sweep` methods belong to
 the handle returned by `sweep()`, `SweepGroup` methods to the handle returned by `sweepGroup()`, and cancellation is requested with an `AbortSignal`.
@@ -9,6 +9,7 @@ the handle returned by `sweep()`, `SweepGroup` methods to the handle returned by
 | --- | --- |
 | `authenticate` | Top-level `authenticate()` exchanges the API key; `403 apikey_without_scopes` raises `QTSAuthError` without retrying or minting a token. `401 invalid_credentials` deliberately does not distinguish a missing, unknown, revoked, or expired key; the generated `AuthTokenRejected` body is retained as `QTSAuthError.cause`. |
 | `getAccount` | `getAccount()`; `Account.scopes` reports enforced resource/action grants, `maxSweepCartesian` the full-grid cap, and `apiKeyExpiresAt` the API key's expiry when applicable. |
+| `listPlans` | `getPlans()` or `getPlansConditional(etag?)` for the public catalogue and cache metadata. |
 | `getAccountUsage` | `getAccountUsage()`. |
 | `listExchanges` | `getExchanges()`. |
 | `listExchangeListings` | `getExchangeListings(exchangeId, query?)` and `getNextExchangeListings(exchangeId, page)`; each page reports the plan delay and visibility cutoff. |
@@ -26,7 +27,8 @@ the handle returned by `sweep()`, `SweepGroup` methods to the handle returned by
 | `getPrepareStatus` | Internal polling in `executeBacktest()` and `sweep()`; the temporary job ID is workflow-owned. A `429` is waited out (`Retry-After`, otherwise 1 s doubling to 30 s) within `timeoutMs`; see [rate limits while polling](backtesting.md#rate-limits-while-polling). |
 | `executeSweep` | `sweep()` submits the sweep and returns its lifecycle handle; `attachContext` is sent with it and echoed on `Sweep.accepted` and the result. Incompatible compiled strategies fail with `QTSExecutionError` and status `409`. |
 | `getSweepResult` | `Sweep.result` polls, waiting out a `429` as for `getPrepareStatus`; `Sweep.getResults(view?)` reads robust, natural, or single-offset results. |
-| `cancelSweep` | `AbortSignal` on `SweepOptions`; completed rows remain readable. |
+| `validateSweep` | `validateSweep(request, options?)` reports the grid and invalid offsets without queuing a sweep. |
+| `cancelSweep` | `cancelSweep(locator)` returns the cancellation or existing terminal status. An `AbortSignal` still requests cancellation through the handle workflow. |
 | `getSweepSensitivity` | `Sweep.getSensitivity(objectiveOrOptions?)`; pass an offset to narrow the calculation. |
 | `getSweepRunEquityCurve` | `Sweep.getEquityCurve(runIx, options?)`. |
 | `executeSweepGroup` | `sweepGroup(request, options?)` compiles the strategy, submits one grid over a collection (`collectionId`, optional `excludeDatasetIds`) or a list (`datasetIds`), and returns a `SweepGroup` handle that polls to a terminal status. Nothing is prepared by the caller; `offsets`, `walkForward` and `attachContext` are not accepted by a group. |
@@ -55,7 +57,7 @@ the handle returned by `sweep()`, `SweepGroup` methods to the handle returned by
 | `stopLive` | `stopLive(strategyId)`. |
 | `listLive` | `listLive(query?)` lists all runs owned by the caller, including sandbox and stopped runs. |
 | `listPublicLive` | `listPublicLive(query?)` lists only public runs in `LIVE` and still running, including runs that started in that stage. |
-| `getLiveRun` | `getLiveRun(runId)` reads one owned run by id, including attachment transitions. `getLiveRunConditional(runId, etag?)` handles `304 Not Modified`. |
+| `getLiveRun` | `getLiveRun(runId)` reads one owned run by id, including attachment transitions and feed state. `getLiveRunConditional(runId, etag?)` handles `304 Not Modified`. |
 | `updateLive` | `updateLive(runId, request)` changes mutable run metadata. |
 | `updateLiveParams` | `updateLiveParams(runId, request)` or `LiveConnection.updateParams(params)`. A waiting run stores the values and omits `effectiveAtMs`. |
 | `rotateLiveStream` | `rotateLiveStream(runId)` replaces a run's secret plain-WebSocket URL. |

@@ -1,5 +1,9 @@
 import {
-  cancelSweep,
+  cancelSweep as apiCancelSweep,
+  validateSweep as apiValidateSweep,
+  type CancelSweepData,
+  type CancelSweepResponse,
+  type SweepValidation,
   executeSweep,
   getSweepResult,
   getSweepSensitivity,
@@ -11,6 +15,7 @@ import {
   type ExecuteSweepRequest,
   type ExecuteSweepResult,
   type GetSweepResultData,
+  type AttachContext,
   type LateAttachOffset,
   type LateAttachDuration,
   type PrepareRequest,
@@ -395,18 +400,19 @@ export interface SweepRequest {
   attachDelay?: LateAttachDuration;
   /**
    * Text the strategy of every run reads in `onAttach`, as it reads a notice's `data` in a live
-   * run: a flat map of text to text. One map for the whole sweep, so every parameter vector,
+   * run: a flat map of strings, numbers, or booleans. One map for the whole sweep, so every parameter vector,
    * every offset and every walk-forward fold reads the same one. It is part of what the sweep
    * is: the same grid with another `attachContext` is another sweep, and a sweep without it
    * keeps the `sweepId` it had. `{}` is the same as leaving it out.
    *
-   * Up to 32 entries; each key is lower case, starts with a letter and is made of letters,
-   * digits and `_`, with parts separated by `.` (`risk.score`), up to 64 characters; each value
-   * is a string of 1 to 256 characters with no control characters, so a number is sent as text
-   * (`'72'`). A map outside those limits is rejected by the platform with `400` and nothing is
-   * created. The accepted map is echoed on {@link Sweep.accepted} and on the result.
+   * Up to 32 entries; each case-sensitive key starts with a letter and is made of letters,
+   * digits and `_`, with parts separated by `.` (`risk.score`), up to 64 characters; string values
+   * contain 1 to 256 characters without control characters. Numeric and boolean values are
+   * read and returned as text. The platform returns `400` when keys differ only in case or
+   * a value is outside these limits. The normalized map is echoed on {@link Sweep.accepted}
+   * and on the result.
    */
-  attachContext?: Record<string, string>;
+  attachContext?: AttachContext;
   /** Which trial curves to retain and how their points are transformed. */
   equityCurve?: EquityCurveRequest;
 }
@@ -754,13 +760,50 @@ export async function sweep(req: SweepRequest, opts: SweepOptions = {}): Promise
     body: buildSweepBody(req, strategyId),
     ...(opts.signal ? { signal: opts.signal } : {}),
   });
-  if (error) throw new QTSExecutionError('Sweep submission failed', error, response?.status);
+  if (error) throw new QTSExecutionError('Sweep submission failed', error, response?.status, response?.headers?.get('Retry-After') ?? undefined);
   if (!data?.sweepId) throw new QTSExecutionError('Missing sweepId in executeSweep response');
 
   // The handle addresses the sweep with the requestId of the dataset just prepared — the value
   // this workflow already knows — rather than the acceptance echo of it. `data` is stored as the
   // server sent it; nothing is written back onto a generated response model.
   return createHandle(req, opts, policy, data, requestId, strategyId, cadence);
+}
+
+/** Validate the same sweep request without queuing runs. Compilation and preparation may be reused. */
+export async function validateSweep(req: SweepRequest, opts: SweepOptions = {}): Promise<SweepValidation> {
+  validateRequest(req);
+  const policy = buildStagePolicy(opts, DEFAULT_POLL_INTERVAL_MS, DEFAULT_MAX_POLL_INTERVAL_MS);
+
+  opts.onProgress?.({ stage: 'compiling' });
+  const strategyId = await compileStrategySource(req.strategy, opts.signal);
+  opts.onProgress?.({ stage: 'preparing' });
+  const { jobId: requestId } = await prepareData(req, policy, opts);
+
+  const { data, error, response } = await apiValidateSweep({
+    path: { exchangeId: req.exchangeId, type: req.type ?? 'ticker', requestId },
+    body: buildSweepBody(req, strategyId),
+    ...(opts.signal ? { signal: opts.signal } : {}),
+  });
+  if (error || response?.ok === false) {
+    throw new QTSExecutionError('Sweep validation failed', error, response?.status,
+      response?.headers?.get('Retry-After') ?? undefined);
+  }
+  if (!data) throw new QTSExecutionError('Empty sweep validation response');
+  return data;
+}
+
+/** The prepared request and sweep identifiers used to cancel a sweep. */
+export type SweepLocator = CancelSweepData['path'];
+
+/** The server's response to a sweep cancellation request. */
+export type SweepCancellation = CancelSweepResponse;
+
+/** Request cancellation or read the unchanged terminal status of an already-ended sweep. */
+export async function cancelSweep(locator: SweepLocator): Promise<SweepCancellation> {
+  const { data, error, response } = await apiCancelSweep({ path: locator });
+  if (error || response?.ok === false) throw requestFailed('cancel sweep call', error, response);
+  if (!data) throw new QTSError('Empty sweep cancellation response');
+  return data;
 }
 
 /**
@@ -958,7 +1001,7 @@ function createHandle(
       // Only ever 'executing' → 'canceled'; a cancel that lands after the last unit of work has
       // finished changes nothing, and the poll's own completion settles the state either way.
       if (state === 'executing') state = 'canceled';
-      void cancelSweep({ path }).catch(() => undefined);
+      void apiCancelSweep({ path }).catch(() => undefined);
     };
     if (signal.aborted) {
       requestCancel();
@@ -974,13 +1017,13 @@ function createHandle(
       path: { ...path, runIx },
       ...(Object.keys(options).length > 0 ? { query: options } : {}),
     });
-    if (res.error) throw requestFailed('sweep equity curve call', res.error, res.response?.status);
+    if (res.error) throw requestFailed('sweep equity curve call', res.error, res.response);
     if (!res.data) throw new QTSError('Empty sweep equity curve response');
     return res.data;
   };
   const getResults = async (view: SweepResultView = {}): Promise<SweepResult> => {
     const res = await getSweepResult({ path, ...viewQuery(view) });
-    if (res.error) throw requestFailed('sweep results call', res.error, res.response?.status);
+    if (res.error) throw requestFailed('sweep results call', res.error, res.response);
     if (!res.data) throw new QTSError('Empty sweep result response');
     return res.data;
   };
@@ -989,7 +1032,7 @@ function createHandle(
       ? { objective: objectiveOrOptions }
       : objectiveOrOptions;
     const res = await getSweepSensitivity({ path, ...(query === undefined ? {} : { query }) });
-    if (res.error) throw requestFailed('sweep sensitivity call', res.error, res.response?.status);
+    if (res.error) throw requestFailed('sweep sensitivity call', res.error, res.response);
     if (!res.data) throw new QTSError('Empty sweep sensitivity response');
     return res.data;
   };

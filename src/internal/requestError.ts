@@ -10,17 +10,17 @@ import { QTSError } from '../errors';
  *
  * @param what short description of the call, e.g. `'exchanges call'`
  * @param error the api-client error payload
- * @param status HTTP status of the failing response
- * @param retryAfter server-provided Retry-After value
+ * @param response HTTP response with status and optional retry guidance
  *
  * @internal
  */
 export function requestFailed(
   what: string,
   error: unknown,
-  status?: number,
-  retryAfter?: string,
+  response?: Pick<Response, 'status' | 'headers'>,
 ): QTSError {
+  const status = response?.status;
+  const retryAfter = response?.headers?.get('Retry-After') ?? undefined;
   const prefix = status === undefined ? '' : `HTTP ${status} — `;
   return new QTSError(`${what} failed: ${prefix}${describe(error)}`, error, status, retryAfter);
 }
