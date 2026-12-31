@@ -37,11 +37,16 @@ import {
   client as apiClient,
   mintLiveConnectionToken,
   type AuthTokenResponse,
+  type BacktestList,
+  type SweepGroupValidation,
   withNetworkFailoverFetch,
 } from '@qtsurfer/api-client';
 import { QTSAuthError, QTSError } from '../errors';
 import {
   backtest as runBacktest,
+  getBacktests,
+  getNextBacktests,
+  type BacktestHistoryQuery,
   type BacktestOptions,
   type BacktestRequest,
   type BacktestResult,
@@ -120,6 +125,7 @@ import {
   cancelSweepGroup,
   getSweepGroupResult,
   sweepGroup as runSweepGroup,
+  validateSweepGroup as runValidateSweepGroup,
   type SweepGroup,
   type SweepGroupCancellation,
   type SweepGroupLocator,
@@ -517,6 +523,16 @@ export class AuthenticatedClient {
     return this.withRefreshOn401(() => runSweep(req, opts));
   }
 
+  /** List your submitted jobs whose results are still available. */
+  getBacktests(query?: BacktestHistoryQuery): Promise<BacktestList> {
+    return this.withRefreshOn401(() => getBacktests(query));
+  }
+
+  /** Continue a page of backtest history with its original filters. */
+  getNextBacktests(page: BacktestList): Promise<BacktestList | undefined> {
+    return this.withRefreshOn401(() => getNextBacktests(page));
+  }
+
   /** Check a sweep request and its offsets without queuing runs. */
   validateSweep(req: SweepRequest, opts?: SweepOptions): Promise<SweepValidation> {
     return this.withRefreshOn401(() => runValidateSweep(req, opts));
@@ -538,6 +554,11 @@ export class AuthenticatedClient {
    */
   sweepGroup(req: SweepGroupRequest, opts?: SweepGroupOptions): Promise<SweepGroup> {
     return this.withRefreshOn401(() => runSweepGroup(req, opts));
+  }
+
+  /** Check a sweep group’s grid and dataset offsets without queuing trials. */
+  validateSweepGroup(req: SweepGroupRequest, opts?: SweepGroupOptions): Promise<SweepGroupValidation> {
+    return this.withRefreshOn401(() => runValidateSweepGroup(req, opts));
   }
 
   /** Read a sweep group by its id. Refreshes the token once on `401`. See {@link QTSurfer.getSweepGroupResult}. */

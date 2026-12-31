@@ -38,6 +38,27 @@ A `kline` prepare over a dataset that is not `klines` fails with `400`; check th
 becomes `klines`. A DEX venue id cannot be prepared directly; import the pool's history as a
 dataset first.
 
+## Finding previous runs
+
+`getBacktests()` lists your backtests, sweeps and sweep groups whose results are still available,
+newest first. Filter by `kind` (`backtest`, `sweep` or `group`) or by `strategyId`. Each item carries
+the platform’s result path in `_links.result.href`. The history omits preparation jobs and the
+per-dataset sweeps inside a group.
+
+```ts
+let page = await qts.getBacktests({ kind: 'group', limit: 50 });
+for (;;) {
+  for (const job of page.backtests) console.log(job.kind, job.id, job._links.result.href);
+  const next = await qts.getNextBacktests(page);
+  if (!next) break;
+  page = next;
+}
+```
+
+The cursor carries the filters to the next page. This route needs the `backtests:read` scope.
+Its shared status vocabulary reports finished partial or cancelled sweeps as `Aborted`; the
+individual result distinguishes them.
+
 ## Choosing the cadence
 
 `executeBacktest()` and `sweep()` take an optional `cadence`, the bar width the range is prepared at.
@@ -69,7 +90,8 @@ The plan decides what a managed exchange offers. Which cadences each plan includ
 listed under “Cadences by plan” in the [API documentation](https://www.qtsurfer.com/docs/developers/api).
 A cadence your plan does not include is not swapped for another one: the prepare fails with
 `QTSPreparationError`, `status === 402`, `retryable: false` and, when the platform provides one, an
-`upgradeUrl`. A cadence finer than the data, or not an exact multiple of it, is `400`.
+`upgradeUrl`. A cadence finer than the data, or not an exact multiple of it, is `400`. Weekly and 91-day
+(`1q`) bars now open Monday at 00:00 UTC. A `1q` bar is 13 weeks.
 
 **The cadence in force is the one the platform reports, so read it back rather than assuming it.** When
 you name none, your plan or the dataset decides, and that choice is what ran:
@@ -163,6 +185,8 @@ const handle = await qts.sweep({
 console.log(handle.accepted.gridSize, handle.accepted.totalRuns);
 const { leaderboard } = await handle.result;
 console.log(leaderboard?.[0]?.byOffset);
+const robust = await handle.getResults({ rank: 'winRate,totalPnlPct,profitRatio' });
+console.log(robust.leaderboard?.[0]?.acrossOffsets);
 const atThreeMinutes = await handle.getResults({ offset: '3m' });
 const sensitivity = await handle.getSensitivity({ offset: '3m' });
 ```
@@ -174,6 +198,13 @@ times offsets. Each robust leaderboard row reports its worst completed trial and
 rows or pass one of the submitted offsets to read its own leaderboard and sensitivity.
 An unknown or out-of-range offset can return HTTP `400`. These reads reuse the existing
 sweep. The job identifiers depend on the execution engine version.
+
+In the robust view, `rank` compares each vector across its offsets. Pass one metric or a
+comma-separated list, most important first. The metrics are `winRate`, `profitRatio` and
+`totalPnlPct` (also named `total`). The applied order appears in `result.rank`, and the aggregate
+metrics appear in each row’s `acrossOffsets`. The row’s existing fields still describe its worst
+offset. Pass `rank` in the options to `sweep()` to apply it to the background poll.
+
 
 ## Rate limits while polling
 
@@ -241,17 +272,32 @@ console.log(handle.accepted.attachContext); // also on `await handle.result`
 - The result echoes the normalized text map, and has none when the request carried none.
 - A [sweep group](#sweeping-a-collection-of-datasets) does not take it.
 
+## Funding and entry sizing
+
+Use `baseConfig.initialFunding` for starting capital. A number applies that amount in each
+instrument’s quote currency. For a sweep group across currencies, provide the amounts by
+currency, such as `{ SOL: 10, WETH: 0.5 }`. The platform matches currency names without regard
+to case, refuses duplicate currencies and requires a positive amount for every instrument it
+runs. It performs no currency conversion.
+
+`baseConfig.entryPct` sets the share of the account’s funds each entry locks, capped by the
+free balance. The deprecated request field `percentAmountToLock` remains accepted. Sending
+both fields is a `400`. A `lockPcnt` passed in backtest parameters or varied in a sweep takes
+precedence over `baseConfig.entryPct`.
+
 ## Run info
 
 Every result says what produced it, in `runInfo` (type `RunInfo`): `engineVersions` (always a list,
 each version once, in ascending order of version), `apiVersion`, `contractVersion`, `emulator` (the
 execution the run traded on; `{ kind: 'classic' }` when the request named none), `economy` (`funding`,
-`buyFee`, `sellFee`, `feeLeg` and `percentAmountToLock`, every default filled in), `firstDataAt` (epoch
+`buyFee`, `sellFee`, `feeLeg` and `entryPct` when applicable), `firstDataAt` (epoch
 milliseconds; backtests only) and `configHash`. It is the same block on the result of
 `executeBacktest()`, on every view of a sweep's result, and on the result of a sweep group.
 
 The optional `economy.currency` names the instrument quote currency used for funding. A sweep
-group includes it when every dataset uses the same currency.
+group includes it when every dataset uses the same currency. When datasets use different
+starting amounts, the group omits `economy.funding` and its dataset entries report their own
+`currency` and `funding`.
 
 A field that does not apply is left out and none is ever `null`. `configHash` fingerprints the values
 the run used, not the text of the request: leaving out a setting that has a default and sending that
@@ -327,11 +373,32 @@ selection is resolved and frozen at submit: a dataset added to the collection la
 | `objective` | `'sharpe'` | Orders each dataset's own sweep, not the group |
 | `baseConfig` | platform defaults | Funding, fees, sizing and execution emulator, shared by every trial of every dataset |
 | `offset`, `attachDelay` | none, `'0s'` | Applied to every dataset; an attach that falls outside the data of one is `400` and names it |
+| `offsets` | none | Attach at 2–16 unique offsets of one kind on every dataset. Incompatible with `offset`. |
 | `equityCurve` | `{ mode: 'auto' }` | Which trials keep a curve, in the sweep of each dataset |
 
-A group does not take `offsets`, `walkForward` or `attachContext` (the platform answers `400`), so
-`SweepGroupRequest` has no such fields. To read one dataset at several attaches, validate it out of
-sample, or give its strategy notice data, run a `sweep()` on that dataset alone.
+For walk-forward validation or to replay attachment context, run `sweep()` on a single dataset.
+When a group specifies `offsets`, cost is grid size × datasets × offsets.
+
+### Checking a group before submission
+
+`validateSweepGroup()` takes the same request as `sweepGroup()`. It compiles the strategy and
+estimates the runs without preparing the datasets or queuing trials. Review `outOfRange` before
+submitting. It names each dataset and offset that would cause the group to be refused. A successful
+preview leaves capacity and concurrency checks to submission.
+
+```ts
+const request = {
+  strategy: source, collectionId: 'dc_3f9a1c2e7b0d4a5f',
+  params: { rsiPeriod: { from: 7, to: 28, step: 1 } },
+  offsets: ['1m', '7m'],
+};
+const preview = await qts.validateSweepGroup(request);
+if (!preview.outOfRange.length) {
+  const group = await qts.sweepGroup(request);
+  const atSevenMinutes = await group.getResults({ offset: '7m', rank: 'winRate,totalPnlPct' });
+  console.log(atSevenMinutes.leaderboard);
+}
+```
 
 | `SweepGroupOptions` field | Default | Notes |
 | --- | --- | --- |
@@ -371,13 +438,15 @@ Each leaderboard entry is a `SweepGroupVector`:
   `entries` to tell the two cases apart.
 - Every sum is of `pnlPct` (`totalPnlPct`), never of `pnl`, because a collection mixes currencies. `pnl`
   is in `byDataset`, one dataset at a time.
-- `gridIx` is the vector's `runIx` in the sweep of every dataset.
+- `gridIx` is the vector's `runIx` in the sweep of every dataset. With offsets it is the vector’s
+  `vectorIx` instead. Each dataset and offset contributes separately, `byDataset` names each
+  offset, and the vector’s `runs` reports its run count.
 
-`rank` chooses the order: `'winRate'` (then `profitRatio`, then `totalPnlPct`), `'profitRatio'`, or
-`'total'`. In all of them vectors with an entry come before vectors with none, and a vector that
-aborted on any dataset goes last. Read the same group in another order, or while it runs, with
-`group.getResults({ rank })`: it is a read, not a re-run. Without the handle, use the group's id and the
-`type` it was submitted with:
+`rank` accepts one metric or a comma-separated list from `winRate`, `profitRatio` and `totalPnlPct`
+(also named `total`), most important first. The default is `winRate`. Vectors with an entry come
+first and a vector that aborted on any dataset goes last. Use `group.getResults({ rank, offset })`
+to re-read the leaderboard, optionally for a single submitted offset. Without the handle, use the
+group’s ID and the `type` it was submitted with.
 
 ```ts
 const again = await qts.getSweepGroupResult(group.groupId, { type: 'ticker', rank: 'total' });
@@ -398,6 +467,9 @@ const { data } = await getSweepResult({
   query: { order: 'natural' },
 });
 ```
+
+For a group with offsets, match each row’s `vectorIx` to the group entry’s `gridIx` and select
+the desired `offset`. The row’s `runIx` is the identifier for reading that trial’s equity curve.
 
 ### Cancelling a group
 

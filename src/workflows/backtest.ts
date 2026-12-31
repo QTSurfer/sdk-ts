@@ -2,6 +2,9 @@ import {
   cancelBacktest,
   executeBacktest,
   getBacktestResult,
+  listBacktests,
+  type BacktestList,
+  type ListBacktestsData,
   type EquityCurveOptions,
   type PrepareRequest,
   type ResultMap,
@@ -10,7 +13,9 @@ import {
   type LateAttachOffset,
   type LateAttachDuration,
 } from '@qtsurfer/api-client';
-import { QTSCanceledError, QTSExecutionError } from '../errors';
+import { QTSCanceledError, QTSError, QTSExecutionError } from '../errors';
+import { continuationQuery } from '../internal/continuation';
+import { requestFailed } from '../internal/requestError';
 import {
   buildStagePolicy,
   normalizeStatus,
@@ -194,6 +199,23 @@ export async function backtest(
   // A new object rather than a field written onto the platform's result: the cadence belongs
   // to the prepare, not to what the engine reported.
   return { ...result, cadence: prepared.cadence };
+}
+
+/** Filters for the newest-first history of backtests, sweeps, and sweep groups. */
+export type BacktestHistoryQuery = NonNullable<ListBacktestsData['query']>;
+
+/** List your submitted jobs whose results are still available. */
+export async function getBacktests(query?: BacktestHistoryQuery): Promise<BacktestList> {
+  const { data, error, response } = await listBacktests({ query });
+  if (error || response?.ok === false) throw requestFailed('backtest history call', error, response);
+  if (!data) throw new QTSError('Empty backtest history response');
+  return data;
+}
+
+/** Continue the history using the cursor and filters supplied in the previous page. */
+export async function getNextBacktests(page: BacktestList): Promise<BacktestList | undefined> {
+  const query = continuationQuery<BacktestHistoryQuery>(page, ['limit']);
+  return query ? getBacktests(query) : undefined;
 }
 
 function prepareData(

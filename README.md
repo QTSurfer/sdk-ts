@@ -19,7 +19,7 @@ The hand-written guides mirror the SDK family structure. TypeDoc remains the gen
 - [Plan catalogue, account scopes, limits, and storage usage](docs/account.md)
 - [Market data: exchanges, listings, instruments, and downloads](docs/market_data.md)
 - [Strategies and validation](docs/strategy.md)
-- [Backtests, parameter sweeps, and sweep validation](docs/backtesting.md)
+- [Backtest history, parameter sweeps, and sweep validation](docs/backtesting.md)
 - [Datasets and collections](docs/datasets.md)
 - [Live Execution: run changes, signals, and paper trading](docs/live.md)
 - [Signal channels](docs/signals.md)

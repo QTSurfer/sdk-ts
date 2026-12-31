@@ -10,7 +10,9 @@ import {
   type AuthTokenError,
   type Account,
   type AttachLiveSourceRequest,
+  type BacktestList,
   type LiveAttachmentAccepted,
+  type LivePaper,
   type DatasetImportRequest,
   type InstrumentDetail,
   type KeyScopes,
@@ -19,6 +21,7 @@ import {
   type StartLiveRequest,
   type SweepGroupCell,
   type SweepGroupResult,
+  type SweepGroupValidation,
   type SweepGroupVector,
 } from '../../src/index';
 
@@ -88,6 +91,93 @@ describe('OpenAPI contract through the generated transport', () => {
     expect(await validation.json()).toMatchObject({
       strategyId: 'strategy-1', offsets: ['1m', '1d'], attachContext: { riskScore: 72, enabled: true },
     });
+  });
+
+  it('pages history with the cursor and filters returned by the server', async () => {
+    const first = {
+      backtests: [{
+        id: 'group-1', kind: 'group', strategyId: 'strategy-1', createdAt: '2026-12-30T12:00:00Z',
+        status: 'Completed', exchangeId: 'user', type: 'ticker', datasets: 2,
+        _links: { result: { href: '/v1/backtest/user/ticker/executeSweepGroup/group-1' } },
+      }],
+      _links: { next: { href: '/v1/backtests?kind=group&strategyId=strategy-1&limit=1&cursor=after-1' } },
+    } satisfies BacktestList;
+    const last = { backtests: [] };
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json(first))
+      .mockResolvedValueOnce(json(last));
+    const qts = new QTSurfer({ baseUrl, token: 'jwt', fetch: transport });
+
+    const page = await qts.getBacktests({ kind: 'group', strategyId: 'strategy-1', limit: 1 });
+    expect(page).toEqual(first);
+    const next = await qts.getNextBacktests(page);
+    expect(next).toEqual(last);
+    if (!next) throw new Error('Expected the next page');
+    await expect(qts.getNextBacktests(next)).resolves.toBeUndefined();
+    expect(transport).toHaveBeenCalledTimes(2);
+    const [request] = transport.mock.calls[1];
+    if (!(request instanceof Request)) throw new Error('Expected a Request');
+    expect(request.headers.get('Authorization')).toBe('Bearer jwt');
+    const url = new URL(request.url);
+    expect(url.pathname).toBe('/v1/backtests');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      kind: 'group', strategyId: 'strategy-1', limit: '1', cursor: 'after-1',
+    });
+  });
+
+  it('validates a sweep group with per-currency funding and offsets without submitting', async () => {
+    const validated = {
+      datasets: [
+        { datasetId: 'ds-1', versionId: 'ver-1', from: '2026-12-23T00:00:00Z', to: '2026-12-25T00:00:00Z' },
+        { datasetId: 'ds-2', versionId: 'ver-2', from: '2026-12-23T00:00:00Z', to: '2026-12-23T12:00:00Z' },
+      ],
+      totalRuns: 4, gridSize: 1, offsets: ['1m', '1d'],
+      outOfRange: [{ datasetId: 'ds-2', offset: '1d', reason: 'Beyond the end of the data' }],
+    } satisfies SweepGroupValidation;
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ strategyId: 'strategy-1' }))
+      .mockResolvedValueOnce(json(validated));
+    const qts = new QTSurfer({ baseUrl, token: 'jwt', fetch: transport });
+    const baseConfig = { initialFunding: { SOL: 10, WETH: 0.5 }, entryPct: 20 };
+
+    await expect(qts.validateSweepGroup({
+      strategy: 'class S {}', type: 'kline', datasetIds: ['ds-1', 'ds-2'],
+      params: { enabled: { values: [true] } }, offsets: ['1m', '1d'], baseConfig,
+    })).resolves.toEqual(validated);
+    expect(transport).toHaveBeenCalledTimes(2);
+    const [request] = transport.mock.calls[1];
+    if (!(request instanceof Request)) throw new Error('Expected a Request');
+    expect(request.url).toBe(`${baseUrl}/backtest/user/kline/executeSweepGroup/validate`);
+    expect(request.method).toBe('POST');
+    expect(await request.json()).toMatchObject({
+      strategyId: 'strategy-1', offsets: ['1m', '1d'], baseConfig,
+    });
+  });
+
+  it('passes paper funding through unchanged and exposes positions lost and unfunded instruments', async () => {
+    const request: StartLiveRequest = {
+      sources: [{ venueType: 'cex', exchange: 'binance', segment: 'spot', type: 'ticker', instruments: ['ETH/USDT'] }],
+      paper: { initialFunding: { USDT: 1000 }, entryPct: 20 },
+    };
+    const snapshot = {
+      runId: 'run-1', stage: 'LIVE',
+      runInfo: { apiVersion: '1.0.0', contractVersion: '0.128.108', configHash: `sha256:${'a'.repeat(64)}` },
+      accounts: [{
+        currency: 'USDT', initialFunding: 1000, equity: 1000, realisedPnl: 0, trades: 0,
+        gaps: 1, openPositions: [], lostPositions: [{ instrument: 'ETH/USDT', base: 0.1, cost: 200, lostAtMs: 1 }],
+      }],
+      unfunded: [{ instrument: 'ETH/BTC', currency: 'BTC', sinceMs: 2 }],
+    } satisfies LivePaper;
+    const transport = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ runId: 'run-1', paper: request.paper }, 201))
+      .mockResolvedValueOnce(json(snapshot));
+    const qts = new QTSurfer({ baseUrl, token: 'jwt', fetch: transport });
+
+    await qts.startLive('strategy-1', request);
+    const [sent] = transport.mock.calls[0];
+    if (!(sent instanceof Request)) throw new Error('Expected a Request');
+    expect(await sent.json()).toEqual(request);
+    await expect(qts.getLiveRunPaper('run-1')).resolves.toEqual(snapshot);
   });
 
   it('reads an existing terminal sweep status and preserves gateway Retry-After', async () => {

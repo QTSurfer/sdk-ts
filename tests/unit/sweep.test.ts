@@ -485,6 +485,21 @@ describe('sweep workflow', () => {
     expect(executeSweep).toHaveBeenCalledTimes(1);
   });
 
+  it('passes a composite rank on the background poll and on a leaderboard re-read', async () => {
+    const rank = 'winRate,totalPnlPct,profitRatio';
+    const rankAgain = 'total,profitRatio';
+    getSweepResult.mockResolvedValueOnce(ok(snapshot('COMPLETED', { rank })))
+      .mockResolvedValueOnce(ok(snapshot('COMPLETED', { rank: rankAgain })));
+
+    const { sweep } = await import('../../src/workflows/sweep');
+    const handle = await sweep({ ...REQ, offsets: ['1m', '2m'] }, { ...FAST, rank });
+    expect((await handle.result).rank).toBe(rank);
+    expect((await handle.getResults({ rank: rankAgain })).rank).toBe(rankAgain);
+    expect(getSweepResult.mock.calls.map(([request]) => request.query)).toEqual([
+      { rank }, { rank: rankAgain },
+    ]);
+  });
+
   it('sends no view preference when results() is called bare, and surfaces HTTP failures', async () => {
     getSweepResult.mockResolvedValue(ok(completed()));
 

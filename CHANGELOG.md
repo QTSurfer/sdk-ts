@@ -1,5 +1,13 @@
 # @qtsurfer/sdk
 
+## 0.36.0
+
+### Minor Changes
+
+- Adopt OpenAPI 0.128.108. Read paged execution history with `getBacktests` and `getNextBacktests`. Preview a sweep group with `validateSweepGroup`, submit multiple offsets per dataset, and re-read a single offset. Compose leaderboard rank metrics for sweep groups and robust sweep results.
+
+  Set `entryPct` for sizing and use a currency map for initial funding. Requests with the legacy `percentAmountToLock` name remain supported. Results expose each dataset’s funding and currency, and paper reads identify unfunded instruments and lost positions.
+
 ## 0.35.0
 
 ### Minor Changes

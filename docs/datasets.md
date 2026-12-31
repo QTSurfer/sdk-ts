@@ -40,7 +40,8 @@ label returned when the empty upload dataset is created.
 
 Use a candle dataset with `type: 'kline'` in `executeBacktest()` or `sweep()`; the workflow reads
 the candles as bars at the version's own cadence, or at a coarser exact multiple of it when you set
-`cadence` ([Choosing the cadence](backtesting.md#choosing-the-cadence)). `type: 'ticker'` is the SDK default and accepts
+`cadence` ([Choosing the cadence](backtesting.md#choosing-the-cadence)). Weekly and `1q` bars open Monday at 00:00 UTC. A `1q` bar is 13 weeks.
+`type: 'ticker'` is the SDK default and accepts
 either ticker or candle datasets. A kline workflow over a dataset that is not `klines` fails with
 `400`. See [backtesting](backtesting.md#backtests-and-parameter-sweeps) for runnable examples. The
 CSV format and validation rules are defined in the API's [dataset reference](https://www.qtsurfer.com/docs/developers/api/datasets).

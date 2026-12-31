@@ -2,6 +2,7 @@ import {
   cancelSweepGroup as apiCancelSweepGroup,
   executeSweepGroup,
   getSweepGroupResult as apiGetSweepGroupResult,
+  validateSweepGroup as apiValidateSweepGroup,
   type CancelSweepGroupResponse,
   type EquityCurveRequest,
   type ExecuteSweepGroupAccepted,
@@ -11,6 +12,7 @@ import {
   type LateAttachDuration,
   type LateAttachOffset,
   type SweepBaseConfig,
+  type SweepGroupValidation,
   type SweepGroupCell as ApiSweepGroupCell,
   type SweepGroupDataset as ApiSweepGroupDataset,
   type SweepGroupVector as ApiSweepGroupVector,
@@ -38,16 +40,9 @@ import {
 // ---------------------------------------------------------------------------
 
 /**
- * The order of a sweep group's leaderboard. Each order is a list of keys, all descending:
- *
- * - `'winRate'` — the platform default: `winRate`, then `profitRatio`, then `totalPnlPct`.
- * - `'profitRatio'` — `profitRatio`, then `winRate`, then `totalPnlPct`.
- * - `'total'` — `totalPnlPct`, then `winRate`, then `profitRatio`.
- *
- * In all three, a vector with at least one entry comes before one with none, a `profitRatio`
- * that is absent because no entry lost counts as the highest value, and a vector that aborted
- * on any dataset goes last. `sweep.objective` does not enter: it orders each dataset's own
- * sweep, not the group.
+ * Comma-separated leaderboard metrics, most important first. The metrics are `winRate`,
+ * `profitRatio`, and `totalPnlPct` (also named `total`), each descending. Metrics left out
+ * break ties in that order. A metric cannot repeat. The group defaults to `winRate`.
  */
 export type SweepGroupRank = NonNullable<NonNullable<GetSweepGroupResultData['query']>['rank']>;
 
@@ -88,7 +83,8 @@ export type SweepGroupDataset = ApiSweepGroupDataset;
 
 /**
  * One parameter vector scored across the datasets that have a result for it. `gridIx` is its
- * position in the grid, which is the `runIx` of its row in the sweep of every dataset.
+ * position in the grid, which is the `runIx` of its row in each dataset’s sweep, or
+ * `vectorIx` for a group with offsets. Such a group scores each dataset and offset together.
  *
  * `winRate` is the share of datasets where the vector gained, not the share of one run's
  * trades that won. `winRate` is **absent when `entries` is `0`**, and `profitRatio` is absent
@@ -98,7 +94,8 @@ export type SweepGroupDataset = ApiSweepGroupDataset;
 export type SweepGroupVector = ApiSweepGroupVector;
 
 /**
- * What one vector did on one dataset. `entered` is `true` when the run did not abort and closed
+ * What one vector did on one dataset and, for a group with offsets, at one offset.
+ * `entered` is `true` when the run did not abort and closed
  * at least one trade, the rule `entries` of the vector counts by; with `entered: false` the
  * cell's `pnlPct` and `pnl` are not a gain or a loss of the vector. `pnl` is in the currency of
  * the dataset's instrument and is never added across datasets; `pnlPct` is.
@@ -107,7 +104,7 @@ export type SweepGroupCell = ApiSweepGroupCell;
 
 /**
  * How far a group is: the datasets whose sweep has ended, however it ended, out of all of them,
- * and the runs finished out of the runs of the whole group (`gridSize` times the datasets).
+ * and the runs finished out of the runs of the whole group (grid size × datasets × offsets).
  */
 export type SweepGroupProgress = ExecuteSweepGroupResult['progress'];
 
@@ -152,9 +149,8 @@ export type SweepGroupCancellation = CancelSweepGroupResponse;
  * };
  * ```
  *
- * A group does not take `offsets`, `walkForward` or `attachContext`; the platform answers
- * `400` to them. To read one dataset at several attaches, validate it out of sample, or give
- * its strategy notice data, run a {@link SweepRequest} on that dataset alone.
+ * Use `offsets` to run the grid at several attachments on every dataset. For walk-forward
+ * validation or attachment context, run a sweep on a single dataset.
  */
 export interface SweepGroupRequest {
   /** Strategy source code (Java), compiled once and reused by every trial of every dataset. */
@@ -204,7 +200,9 @@ export interface SweepGroupRequest {
   baseConfig?: SweepBaseConfig;
   /** Late attachment applied to every dataset, as a sweep over that dataset alone takes it. */
   offset?: LateAttachOffset;
-  /** Additional delay applied at the attachment, default `0s`. */
+  /** Attach at 2–16 offsets of one kind on every dataset. Incompatible with `offset`. */
+  offsets?: LateAttachOffset[];
+  /** Additional delay applied at each attachment, default `0s`. */
   attachDelay?: LateAttachDuration;
   /** Which trials keep an equity curve, in the sweep of each dataset. */
   equityCurve?: EquityCurveRequest;
@@ -232,6 +230,8 @@ export interface SweepGroupProgressEvent {
 export interface SweepGroupResultView {
   /** Defaults to `'winRate'`. */
   rank?: SweepGroupRank;
+  /** Select a single submitted offset for the leaderboard. */
+  offset?: LateAttachOffset;
 }
 
 /** Names the group to read or cancel when only its id is at hand. */
@@ -299,7 +299,7 @@ export interface SweepGroup {
    * - `datasets` — the frozen list, in ascending order of `datasetId`, whatever order they were
    *   named in. Each carries the `requestId` and `sweepId` of its own ordinary sweep, which
    *   the sweep routes read for that dataset's own leaderboard, sensitivity and curves.
-   * - `gridSize` and `totalRuns` — the vectors of the grid, and `gridSize` times the datasets.
+   * - `gridSize` and `totalRuns` — the vectors of the grid, and grid size × datasets × offsets.
    * - `seed` — the effective seed, the same for every dataset. Submitting it again is what
    *   makes the same group.
    * - `queued` — `false` means an identical group already existed and nothing new was created.
@@ -388,23 +388,13 @@ export async function sweepGroup(
   req: SweepGroupRequest,
   opts: SweepGroupOptions = {},
 ): Promise<SweepGroup> {
-  validateRequest(req);
-  const type = req.type ?? 'ticker';
+  const { type, body } = await prepareGroupRequest(req, opts);
   const policy = buildStagePolicy(opts, DEFAULT_POLL_INTERVAL_MS, DEFAULT_MAX_POLL_INTERVAL_MS);
-
-  opts.onProgress?.({ stage: 'compiling' });
-  let strategyId: string;
-  try {
-    strategyId = await compileStrategySource(req.strategy, opts.signal);
-  } catch (err) {
-    throw canceledIfAborted(err, opts.signal);
-  }
-  if (opts.signal?.aborted) throw new QTSCanceledError('Workflow aborted');
 
   opts.onProgress?.({ stage: 'executing' });
   const { data, error, response } = await executeSweepGroup({
     path: { type },
-    body: buildBody(req, strategyId),
+    body,
     ...(opts.signal ? { signal: opts.signal } : {}),
   }).catch((err: unknown) => {
     throw canceledIfAborted(err, opts.signal);
@@ -413,7 +403,38 @@ export async function sweepGroup(
   if (!data?.groupId) throw new QTSExecutionError('Missing groupId in executeSweepGroup response');
 
   // `data` is stored as the server sent it; nothing is written back onto a generated model.
-  return createHandle(type, opts, policy, data, strategyId);
+  return createHandle(type, opts, policy, data, body.strategyId);
+}
+
+/** Check a sweep group’s grid and dataset offsets without preparing datasets or queuing trials. */
+export async function validateSweepGroup(
+  req: SweepGroupRequest,
+  opts: SweepGroupOptions = {},
+): Promise<SweepGroupValidation> {
+  const { type, body } = await prepareGroupRequest(req, opts);
+  const { data, error, response } = await apiValidateSweepGroup({
+    path: { type },
+    body,
+    ...(opts.signal ? { signal: opts.signal } : {}),
+  }).catch((err: unknown) => {
+    throw canceledIfAborted(err, opts.signal);
+  });
+  if (error || response?.ok === false) {
+    throw new QTSExecutionError('Sweep group validation failed', error, response?.status,
+      response?.headers?.get('Retry-After') ?? undefined);
+  }
+  if (!data) throw new QTSExecutionError('Empty sweep group validation response');
+  return data;
+}
+
+async function prepareGroupRequest(req: SweepGroupRequest, opts: SweepGroupOptions) {
+  validateRequest(req);
+  opts.onProgress?.({ stage: 'compiling' });
+  const strategyId = await compileStrategySource(req.strategy, opts.signal).catch((err: unknown) => {
+    throw canceledIfAborted(err, opts.signal);
+  });
+  if (opts.signal?.aborted) throw new QTSCanceledError('Workflow aborted');
+  return { type: req.type ?? 'ticker', body: buildBody(req, strategyId) };
 }
 
 /**
@@ -427,7 +448,7 @@ export async function getSweepGroupResult(
   query: SweepGroupResultQuery = {},
 ): Promise<SweepGroupResult> {
   const path = { type: query.type ?? 'ticker', groupId };
-  const res = await apiGetSweepGroupResult({ path, ...rankQuery(query) });
+  const res = await apiGetSweepGroupResult({ path, ...groupViewQuery(query) });
   if (res.error) throw requestFailed('sweep group result call', res.error, res.response);
   if (!res.data) throw new QTSError('Empty sweep group result response');
   return res.data;
@@ -472,6 +493,12 @@ function validateRequest(req: SweepGroupRequest): void {
       `sweepGroup: datasetIds must name at least 2 datasets, got ${req.datasetIds.length}`,
     );
   }
+  if (req.offsets !== undefined) {
+    if (req.offset !== undefined) throw new QTSError('sweepGroup: offsets cannot be combined with offset');
+    if (req.offsets.length < 2 || req.offsets.length > 16) {
+      throw new QTSError('sweepGroup: offsets must contain 2 to 16 values');
+    }
+  }
   validateGrid('sweepGroup', req.params);
 }
 
@@ -483,6 +510,7 @@ function buildBody(req: SweepGroupRequest, strategyId: string): ExecuteSweepGrou
   if (req.baseConfig !== undefined) body.baseConfig = req.baseConfig;
   if (req.equityCurve !== undefined) body.equityCurve = req.equityCurve;
   if (req.offset !== undefined) body.offset = req.offset;
+  if (req.offsets !== undefined) body.offsets = req.offsets;
   if (req.attachDelay !== undefined) body.attachDelay = req.attachDelay;
   return body;
 }
@@ -498,7 +526,7 @@ function createHandle(
   const path = { type, groupId };
   let state: SweepGroupState = 'executing';
 
-  const withQuery = rankQuery(opts);
+  const withQuery = groupViewQuery(opts);
 
   const result = (async () => {
     try {
@@ -559,7 +587,7 @@ function createHandle(
   }
 
   const getResults = async (view: SweepGroupResultView = {}): Promise<SweepGroupResult> => {
-    const res = await apiGetSweepGroupResult({ path, ...rankQuery(view) });
+    const res = await apiGetSweepGroupResult({ path, ...groupViewQuery(view) });
     if (res.error) throw requestFailed('sweep group result call', res.error, res.response);
     if (!res.data) throw new QTSError('Empty sweep group result response');
     return res.data;
@@ -588,13 +616,15 @@ function createHandle(
 }
 
 /**
- * The `rank` query for one read of a group. Left off entirely when unset, so a default read
- * carries no query string and takes the platform's own default.
+ * Leave the query off a default read so it uses the platform's leaderboard defaults.
  */
-function rankQuery(view: { rank?: SweepGroupRank }): {
+function groupViewQuery(view: SweepGroupResultView): {
   query?: NonNullable<GetSweepGroupResultData['query']>;
 } {
-  return view.rank !== undefined ? { query: { rank: view.rank } } : {};
+  const query: NonNullable<GetSweepGroupResultData['query']> = {};
+  if (view.rank !== undefined) query.rank = view.rank;
+  if (view.offset !== undefined) query.offset = view.offset;
+  return Object.keys(query).length > 0 ? { query } : {};
 }
 
 /**

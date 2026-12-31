@@ -338,7 +338,7 @@ const paperRun = await qts.startLive(strategyId, {
   sources: cexSources,
   name: 'ETH paper run',
   relay: true,
-  paper: { initialFunding: 1_000, feeRate: 0.001, percentAmountToLock: 20, output: 'separate', accounts: 'instrument' },
+  paper: { initialFunding: 1_000, feeRate: 0.001, entryPct: 20, output: 'separate', accounts: 'instrument' },
 });
 const snapshot = await qts.getLiveRunPaper(paperRun.runId);
 const equity = await qts.getLiveRunPaperEquity(paperRun.runId, {
@@ -369,12 +369,22 @@ Use `sinceMs` for incremental reads; use `limit`/`cursor` for a full-resolution 
 cannot be combined with `resample`). `getNextLiveRunPaperEquity()` follows the returned next link
 and retains the instrument, measure, currency, and shaping options.
 
-Paper configuration fields are `initialFunding` (default 100), `feeRate` (default 0.001),
+Paper configuration fields include `initialFunding` (default 100), `feeRate` (default 0.001),
 `buyFeeRate`/`sellFeeRate` (override `feeRate`), `feeLeg` (`RECEIVED`, `QUOTE`, or `BASE`),
-`percentAmountToLock` (defaults to 10% of remaining free balance for live runs), and `output`
-(`separate` by default or `mix` to include paper events in signal history). Paper account reads can
-return 404 when the run was started without paper configuration. `instrument` can be null on
-account-level paper signals.
+`entryPct`, and `output` (`separate` by default or `mix` to include paper events in signal history).
+`entryPct` is the share of the account’s funds each entry can lock, capped by the free balance.
+When both the request and strategy omit sizing, the defaults are 10% for currency accounts
+and the entire available balance for instrument accounts. `percentAmountToLock` remains a
+deprecated request alias. Sending both names returns `400`.
+
+Set `initialFunding` to an object such as `{ USDT: 1000, BTC: 0.02 }` to fund each quote
+currency with its own amount. The run response retains the object. If a pair has no funding
+for its quote currency, the paper simulation skips it and `getLiveRunPaper()` lists it in
+`unfunded`. With `output: 'mix'`, the run emits a refusal for its entry or exit hints.
+
+Paper reads can return `404` when the run started without paper configuration. A restored
+position stays open when the platform can rebuild it. Each account reports unrecoverable
+positions in `lostPositions`, with `gaps` counting them.
 
 The protocol is specified in the canonical
 [AsyncAPI contract](https://github.com/QTSurfer/qtsurfer-api/blob/main/asyncapi.yaml).

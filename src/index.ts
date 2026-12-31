@@ -7,6 +7,8 @@
 export { QTSurfer, type QTSurferOptions, type DownloadHourArgs } from './client';
 export { getAccount, getAccountUsage, getPlans, getPlansConditional, type PlansSnapshot } from './account';
 export { validateSweep, cancelSweep, type SweepLocator, type SweepCancellation } from './workflows/sweep';
+export { getBacktests, getNextBacktests, type BacktestHistoryQuery } from './workflows/backtest';
+export { validateSweepGroup } from './workflows/sweepGroup';
 export type { Account, AccountUsage, AuthTokenResponse, AuthTokenError, AuthTokenRejected, InsufficientScopeError, KeyScopes, ErrorNextCall, ResponseError, PlanRequiredError, SandboxMinutes } from '@qtsurfer/api-client';
 export type {
   CexImportInstrumentUsage,
@@ -35,11 +37,21 @@ export type {
   LivePaperPnl,
   LivePaperRunsSummary,
   LivePaperAccountList,
+  LivePaperAccount,
+  LivePaperConfig,
+  LivePaperLostPosition,
+  LivePaperUnfunded,
   LivePaperCurvesAcrossRuns,
 
   LateAttachDuration,
   LateAttachOffset,
   SweepBaseConfig,
+  FundingByCurrency,
+  SweepAcrossOffsets,
+  BacktestKind,
+  BacktestList,
+  BacktestSummary,
+  SweepGroupValidation,
   SweepOffsetAttach,
   SweepOffsetRow,
   AttachContext,
@@ -163,6 +175,7 @@ export type {
   SweepOrder,
   SweepProgress,
   SweepProgressEvent,
+  SweepRank,
   SweepRanking,
   SweepRequest,
   SweepResult,

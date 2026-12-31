@@ -1,4 +1,6 @@
 import type {
+  BacktestList,
+  SweepGroupValidation,
   LivePaperEquityCurves,
   ExchangeListingPage,
   LiveAttachmentSignals,
@@ -35,6 +37,9 @@ import {
 import { client as apiClient, withNetworkFailoverFetch } from '@qtsurfer/api-client';
 import {
   backtest,
+  getBacktests,
+  getNextBacktests,
+  type BacktestHistoryQuery,
   type BacktestOptions,
   type BacktestRequest,
   type BacktestResult,
@@ -114,6 +119,7 @@ import {
   cancelSweepGroup,
   getSweepGroupResult,
   sweepGroup as runSweepGroup,
+  validateSweepGroup as runValidateSweepGroup,
   type SweepGroup,
   type SweepGroupCancellation,
   type SweepGroupLocator,
@@ -488,6 +494,16 @@ export class QTSurfer {
     return runSweep(req, opts);
   }
 
+  /** List your submitted jobs whose results are still available. */
+  getBacktests(query?: BacktestHistoryQuery): Promise<BacktestList> {
+    return getBacktests(query);
+  }
+
+  /** Continue a page of backtest history with its original filters. */
+  getNextBacktests(page: BacktestList): Promise<BacktestList | undefined> {
+    return getNextBacktests(page);
+  }
+
   /** Check a sweep request and its offsets without queuing runs. */
   validateSweep(req: SweepRequest, opts?: SweepOptions): Promise<SweepValidation> {
     return runValidateSweep(req, opts);
@@ -527,6 +543,11 @@ export class QTSurfer {
    */
   sweepGroup(req: SweepGroupRequest, opts?: SweepGroupOptions): Promise<SweepGroup> {
     return runSweepGroup(req, opts);
+  }
+
+  /** Check a sweep group’s grid and dataset offsets without queuing trials. */
+  validateSweepGroup(req: SweepGroupRequest, opts?: SweepGroupOptions): Promise<SweepGroupValidation> {
+    return runValidateSweepGroup(req, opts);
   }
 
   /**

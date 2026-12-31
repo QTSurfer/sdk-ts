@@ -444,6 +444,20 @@ describe('sweep group workflow', () => {
     expect(compileStrategy).toHaveBeenCalledTimes(1);
   });
 
+  it('submits group offsets and reads a single offset with composite ranking', async () => {
+    const offsets = ['1m', '2m'];
+    const rank = 'totalPnlPct,profitRatio';
+    getSweepGroupResult.mockResolvedValueOnce(ok(snapshot('COMPLETED', { offsets })))
+      .mockResolvedValueOnce(ok(snapshot('COMPLETED', { offsets, offset: '2m', rank })));
+
+    const { sweepGroup } = await import('../../src/workflows/sweepGroup');
+    const handle = await sweepGroup({ ...REQ, offsets }, FAST);
+    await handle.result;
+    expect(executeSweepGroup.mock.calls[0][0].body.offsets).toEqual(offsets);
+    expect((await handle.getResults({ offset: '2m', rank })).offset).toBe('2m');
+    expect(getSweepGroupResult.mock.calls[1][0].query).toEqual({ offset: '2m', rank });
+  });
+
   it('surfaces HTTP failures of a re-read with their status', async () => {
     getSweepGroupResult.mockResolvedValueOnce(ok(snapshot('COMPLETED')));
 

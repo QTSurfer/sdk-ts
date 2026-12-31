@@ -453,10 +453,19 @@ export interface SweepProgressEvent {
   snapshot?: SweepProgress;
 }
 
+/**
+ * Comma-separated metrics for the robust leaderboard, most important first:
+ * `winRate`, `profitRatio`, and `totalPnlPct` (also named `total`).
+ * Metrics cannot repeat. The platform uses the remaining metrics to break ties.
+ */
+export type SweepRank = NonNullable<NonNullable<GetSweepResultData['query']>['rank']>;
+
 /** Select the leaderboard order and optionally inspect one of the sweep's offsets. */
 export interface SweepResultView {
   order?: SweepOrder;
   ranking?: SweepRanking;
+  /** Rank across offsets in the robust view. Ignored for a single offset or natural order. */
+  rank?: SweepRank;
   offset?: LateAttachOffset;
 }
 
@@ -505,6 +514,8 @@ export interface SweepOptions {
    * with the ordering it applied.
    */
   ranking?: SweepRanking;
+  /** Rank the background poll’s robust leaderboard across offsets. */
+  rank?: SweepRank;
   /**
    * Which view of the rows the background poll reads. Omit to take the platform
    * default, `'ranked'` — the sorted, display-capped leaderboard. `'natural'`
@@ -1057,7 +1068,7 @@ function createHandle(
 }
 
 /**
- * The `order` / `ranking` query for one view of a sweep's rows.
+ * The query for one view of a sweep’s rows.
  *
  * `ranking` is sent as asked even alongside `order: 'natural'`, which ignores
  * it: the platform accepts both and answers with the ordering it actually
@@ -1071,6 +1082,7 @@ function viewQuery(view: SweepResultView): {
   const query: NonNullable<GetSweepResultData['query']> = {};
   if (view.order !== undefined) query.order = view.order;
   if (view.ranking !== undefined) query.ranking = view.ranking;
+  if (view.rank !== undefined) query.rank = view.rank;
   if (view.offset !== undefined) query.offset = view.offset;
   return Object.keys(query).length > 0 ? { query } : {};
 }
